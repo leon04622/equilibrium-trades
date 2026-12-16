@@ -260,16 +260,16 @@ function buildLiveSmmaReason(
   if (signal.bias === "bullish") {
     const aligned = livePrice > smaStatus.sma21 && livePrice > smaStatus.sma200;
     return aligned
-      ? "Live chart context aligns: price is above the chart's 21/200 SMMA."
-      : "Live chart context is mixed: bullish geometry is present, but price is not above both chart SMMAs.";
+      ? "Live USDT context aligns: price is above Binance USDT 21/200 SMA."
+      : "Live USDT context is mixed: bullish geometry is present, but price is not above both USDT SMAs.";
   }
   if (signal.bias === "bearish") {
     const aligned = livePrice < smaStatus.sma21 && livePrice < smaStatus.sma200;
     return aligned
-      ? "Live chart context aligns: price is below the chart's 21/200 SMMA."
-      : "Live chart context is mixed: bearish geometry is present, but price is not below both chart SMMAs.";
+      ? "Live USDT context aligns: price is below Binance USDT 21/200 SMA."
+      : "Live USDT context is mixed: bearish geometry is present, but price is not below both USDT SMAs.";
   }
-  return "Live chart context is neutral: use the 21/200 SMMA and higher timeframe for direction.";
+  return "Live USDT context is neutral: use the Binance USDT 21/200 SMA and higher timeframe for direction.";
 }
 
 function normalizePatternCoinKey(value: string): string {
@@ -447,6 +447,28 @@ function PatternChartComponent({
   const candleQueryKey = `/api/hyperliquid/candles/${coin}?interval=${interval}&limit=${historyLimit}`;
   const cachedCandles = useMemo(() => loadCachedCandles(coin, interval), [coin, interval]);
 
+  const usdtHistoryLimit = Math.min(historyLimit, 1500);
+  const usdtQueryKey = `/api/reference/usdt-candles/${coin}?interval=${interval}&limit=${usdtHistoryLimit}`;
+  const {
+    data: usdtCandles,
+  } = useQuery<CandleData[]>({
+    queryKey: [usdtQueryKey],
+    enabled: !coin.startsWith("@"),
+    refetchInterval: candlePollMs,
+    staleTime: Math.max(1_000, Math.floor(candlePollMs * 0.75)),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const res = await fetch(usdtQueryKey, { signal, credentials: "include" });
+      if (!res.ok) return [];
+      const raw = (await res.json()) as CandleData[];
+      return Array.isArray(raw) ? raw : [];
+    },
+  });
+
+  const usdtCandlesRef = useRef(usdtCandles);
+  usdtCandlesRef.current = usdtCandles;
+  const lastStrategyKeyRef = useRef("");
+
   const {
     data: candles,
     isLoading: candlesLoading,
@@ -491,9 +513,13 @@ function PatternChartComponent({
     },
   });
 
-  // Live Hyperliquid `candle` WebSocket — extends wicks on the forming bar (matches HL UI).
+  const usdtStrategyLive = (usdtCandles?.length ?? 0) >= 21;
+  const displayCandles = usdtStrategyLive ? usdtCandles! : (candles ?? []);
+
+  // Live Hyperliquid `candle` WebSocket — only when USDT chart is not the strategy feed.
   useEffect(() => {
     if (!coin || !interval) return;
+    if ((usdtCandlesRef.current?.length ?? 0) >= 21) return;
     return subscribeHyperliquidCandles(coin, interval, (update) => {
       wsPendingUpdateRef.current = update as CandleData;
       if (wsRafRef.current) return;
@@ -510,11 +536,11 @@ function PatternChartComponent({
         });
       });
     });
-  }, [coin, interval, candleQueryKey, queryClient]);
+  }, [coin, interval, candleQueryKey, queryClient, usdtStrategyLive]);
 
   const noDataRetryKey = `${coin}:${interval}`;
   const noDataRetryCount = noDataRetryCounts[noDataRetryKey] ?? 0;
-  const hasRenderableCandles = (candles?.length ?? 0) > 0;
+  const hasRenderableCandles = (displayCandles?.length ?? 0) > 0;
   const isRetryingEmptyCandles =
     candlesFetched &&
     !hasRenderableCandles &&
@@ -629,14 +655,14 @@ function PatternChartComponent({
     document.addEventListener("pointercancel", onUp);
   }, [weights]);
 
-    // ── SMA status for signal card (SMMA via worker; same venue-native formula) ──
+    // ── SMA status: USDT SMMA 21/200 only (Crypto Lifer) ──
   useEffect(() => {
-    if (!candles || candles.length < 21) {
+    if (!usdtStrategyLive || !usdtCandles || usdtCandles.length < 21) {
       setSmaStatus(null);
       return;
     }
     const runId = ++smaCardRunRef.current;
-    const sorted = [...candles].sort((a, b) => a.t - b.t);
+    const sorted = [...usdtCandles].sort((a, b) => a.t - b.t);
     const closes = sorted.map((c) => parsePrice(c.c));
     const times = sorted.map((c) => (c.t / 1000) as Time);
     let cancelled = false;
@@ -649,7 +675,7 @@ function PatternChartComponent({
     return () => {
       cancelled = true;
     };
-  }, [candles, parsePrice]);
+  }, [usdtStrategyLive, usdtCandles, parsePrice]);
 
   // Show ALL detected patterns — do NOT gate by MA direction here.
   // Server sets tradeable for geometric setups; card copy explains SMMA as context only.
@@ -659,13 +685,13 @@ function PatternChartComponent({
   }, [signals, coin, interval]);
 
   const liveChartPrice = useMemo(() => {
-    if (candles && candles.length > 0) {
-      return parsePrice(candles[candles.length - 1]!.c);
+    if (displayCandles.length > 0) {
+      return parsePrice(displayCandles[displayCandles.length - 1]!.c);
     }
     if (activeSignal) return activeSignal.currentPrice;
     if (Number.isFinite(currentPrice)) return currentPrice;
     return null;
-  }, [candles, activeSignal, currentPrice, parsePrice]);
+  }, [displayCandles, activeSignal, currentPrice, parsePrice]);
 
   useEffect(() => {
     const chart = mainChartRef.current;
@@ -684,7 +710,7 @@ function PatternChartComponent({
   const liveSmmaReason = activeSignal ? buildLiveSmmaReason(activeSignal, smaStatus, liveChartPrice) : "";
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
-  const smmaLabel = smaStatus ? "Live chart SMMA" : "Scanner snapshot";
+  const smmaLabel = smaStatus ? "USDT SMA 21/200 (Binance · Crypto Lifer)" : "USDT scanner snapshot";
 
   // ── Chart initialization — runs ONCE on mount, re-runs only if theme/hideIndicators changes ──
   useEffect(() => {
@@ -729,7 +755,7 @@ function PatternChartComponent({
     sma21SeriesRef.current = mainChart.addSeries(LineSeries, {
       color: "#ffffff",
       lineWidth: 2,
-      title: "SMMA 21",
+      title: "USDT SMA 21",
       priceLineVisible: false,
       lastValueVisible: false,
     });
@@ -737,7 +763,7 @@ function PatternChartComponent({
     sma200SeriesRef.current = mainChart.addSeries(LineSeries, {
       color: "#f5e642",
       lineWidth: 2,
-      title: "SMMA 200",
+      title: "USDT SMA 200",
       priceLineVisible: false,
       lastValueVisible: false,
     });
@@ -949,7 +975,11 @@ function PatternChartComponent({
         heavyIndicatorTimerRef.current = null;
         const runId = ++heavyIndicatorRunRef.current;
         void (async () => {
-          const sm = await computeSmmaSeries(closes, times);
+          const usdt = usdtCandlesRef.current;
+          const sm =
+            usdt && usdt.length >= 21
+              ? await computeSmmaSeries(closes, times)
+              : { sma21: [], sma200: [], last21: null, last200: null, smaStatus: null };
           if (runId !== heavyIndicatorRunRef.current) return;
           if (!candleSeriesRef.current || !sma21SeriesRef.current || !sma200SeriesRef.current) return;
           if (!volumeSmaSeriesRef.current) return;
@@ -999,13 +1029,13 @@ function PatternChartComponent({
 
   // ── Data update — smart setData vs update(); SMMA computed in Web Worker (same formula) ──
   useEffect(() => {
-    if (!candles || candles.length === 0) return;
+    if (!displayCandles || displayCandles.length === 0) return;
     if (!candleSeriesRef.current || !mainChartRef.current) return;
     if (!sma21SeriesRef.current || !sma200SeriesRef.current) return;
     if (!volumeSeriesRef.current || !volumeSmaSeriesRef.current) return;
     if (!hideIndicators && (!rsiSeriesRef.current || !stochKSeriesRef.current || !stochDSeriesRef.current)) return;
 
-    const sorted = repairCandleSeries(normalizeCandlesByTime(candles), interval);
+    const sorted = repairCandleSeries(normalizeCandlesByTime(displayCandles), interval);
     if (sorted.length === 0) return;
     const closes = sorted.map((c) => parsePrice(c.c));
     const times = sorted.map((c) => (c.t / 1000) as Time);
@@ -1013,12 +1043,15 @@ function PatternChartComponent({
     const lastCandle = sorted[sorted.length - 1]!;
     const lastTime = times[times.length - 1]!;
 
-    const dataKey = `${coin}:${interval}`;
+    const dataKey = `${coin}:${interval}:${usdtStrategyLive ? "usdt" : "hl"}`;
     const fingerprint = fingerprintCandleSeries(sorted, interval);
+    const lastUsdt = usdtCandles?.[usdtCandles.length - 1];
+    const strategyKey = `${usdtStrategyLive}:${usdtCandles?.length ?? 0}:${lastUsdt?.t ?? 0}:${lastUsdt?.c ?? ""}`;
     if (
       chartDataReadyRef.current &&
       prevDataKeyRef.current === dataKey &&
-      lastChartFingerprintRef.current === fingerprint
+      lastChartFingerprintRef.current === fingerprint &&
+      lastStrategyKeyRef.current === strategyKey
     ) {
       return;
     }
@@ -1064,7 +1097,9 @@ function PatternChartComponent({
     }
 
     void (async () => {
-      const sm = await computeSmmaSeries(closes, times);
+      const sm = usdtStrategyLive
+        ? await computeSmmaSeries(closes, times)
+        : { sma21: [], sma200: [], last21: null, last200: null, smaStatus: null };
       if (runId !== chartSmmaRunRef.current) return;
       if (!candleSeriesRef.current || !mainChartRef.current) return;
       if (!sma21SeriesRef.current || !sma200SeriesRef.current) return;
@@ -1136,6 +1171,7 @@ function PatternChartComponent({
         prevCandlesLenRef.current = sorted.length;
         prevLastTimeRef.current = lastCandle.t;
         lastChartFingerprintRef.current = fingerprint;
+        lastStrategyKeyRef.current = strategyKey;
         chartDataReadyRef.current = true;
         setLastRenderedDataKey(dataKey);
         return;
@@ -1283,10 +1319,11 @@ function PatternChartComponent({
       prevCandlesLenRef.current = sorted.length;
       prevLastTimeRef.current = lastCandle.t;
       lastChartFingerprintRef.current = fingerprint;
+      lastStrategyKeyRef.current = strategyKey;
       chartDataReadyRef.current = true;
       setLastRenderedDataKey(dataKey);
     })();
-  }, [candles, parsePrice, hideIndicators, coin, interval, chartVersion, scheduleHeavyIndicators]);
+  }, [displayCandles, parsePrice, hideIndicators, coin, interval, chartVersion, scheduleHeavyIndicators, usdtStrategyLive, usdtCandles]);
 
   useEffect(() => {
     setNativeTpslOverride({ tp: null, sl: null });
@@ -1488,17 +1525,27 @@ function PatternChartComponent({
         >
           <span className="text-[10px] text-[#b2b5be] font-mono">Volume SMA</span>
           {lastVol !== null && <span className="text-[10px] text-[#f59e0b] font-mono">{fmtVol(lastVol)}</span>}
+          {usdtStrategyLive && candles && candles.length > 0 ? (
+            <span className="text-[9px] text-[#6b7a99] font-mono ml-1">
+              exec HL USDC {parsePrice(candles[candles.length - 1]!.c).toFixed(2)}
+            </span>
+          ) : null}
         </div>
 
-        {/* SMMA legend */}
+        {/* SMMA legend — USDT only (Crypto Lifer) */}
         <div className="absolute top-1 right-8 z-10 pointer-events-none flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="inline-block w-4 h-0.5 bg-white" />
-            <span className="text-[9px] text-[#b2b5be]">SMMA 21</span>
+            <span className="text-[9px] text-[#b2b5be]">USDT SMA 21</span>
           </span>
-          <span className="flex items-center gap-1" style={{ opacity: (candles?.length ?? 0) >= 200 ? 1 : 0.35 }}>
+          <span className="flex items-center gap-1" style={{ opacity: usdtStrategyLive && (usdtCandles?.length ?? 0) >= 200 ? 1 : 0.35 }}>
             <span className="inline-block w-4 h-0.5" style={{ background: "#f5e642" }} />
-            <span className="text-[9px] text-[#b2b5be]">SMMA 200{(candles?.length ?? 0) < 200 ? " (N/A)" : ""}</span>
+            <span className="text-[9px] text-[#b2b5be]">
+              USDT SMA 200{!usdtStrategyLive || (usdtCandles?.length ?? 0) < 200 ? " (N/A)" : ""}
+            </span>
+          </span>
+          <span className="text-[9px] font-mono text-[#8c9ab5]">
+            {usdtStrategyLive ? "Binance USDT" : "USDT feed unavailable"}
           </span>
         </div>
 
@@ -1548,12 +1595,12 @@ function PatternChartComponent({
             <div className="flex gap-3 text-[9px] mb-2">
               <span className="flex items-center gap-1">
                 <span className="w-3 h-0.5 bg-white inline-block" />
-                <span className="text-[#8c9ab5]">SMMA 21</span>
+                <span className="text-[#8c9ab5]">USDT SMA 21</span>
                 <span className="font-mono text-[#e8ecf1]">{displayedSma21?.toFixed(2) ?? "N/A"}</span>
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-3 h-0.5 inline-block" style={{ background: "#f5e642" }} />
-                <span className="text-[#8c9ab5]">SMMA 200</span>
+                <span className="text-[#8c9ab5]">USDT SMA 200</span>
                 <span className="font-mono text-[#e8ecf1]">{displayedSma200?.toFixed(2) ?? "N/A"}</span>
               </span>
             </div>

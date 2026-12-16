@@ -1,7 +1,7 @@
 import type { MarketCondition } from "@shared/schema";
 import { getOpenAIOrNull } from "./openai-client";
-import { getCandles } from "./hyperliquid";
-import { calculateSMAFromCandles } from "./sma-detection";
+import { calculateStrategySMA } from "./sma-detection";
+import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 
 interface DetectedPatternResult {
   patternId: string;
@@ -15,31 +15,29 @@ interface DetectedPatternResult {
   description: string;
 }
 
-function calculateSmmaFromPrices(prices: number[], period: number): number | null {
+function calculateSmaFromPrices(prices: number[], period: number): number | null {
   if (prices.length < period) return null;
-  let smma = prices.slice(0, period).reduce((sum, price) => sum + price, 0) / period;
-  for (let i = period; i < prices.length; i++) {
-    smma = (smma * (period - 1) + prices[i]) / period;
-  }
-  return smma;
+  let sum = 0;
+  for (let i = prices.length - period; i < prices.length; i++) sum += prices[i]!;
+  return sum / period;
 }
 
-function buildSmmaTrendSummary(prices: number[]): string {
-  const smma21 = calculateSmmaFromPrices(prices, 21);
-  const smma200 = calculateSmmaFromPrices(prices, 200);
-  if (smma21 == null || smma200 == null) {
-    return "There is not enough history to confirm the 21/200 SMMA trend, so do not assume a bullish or bearish bias.";
+function buildSmaTrendSummary(prices: number[]): string {
+  const sma21 = calculateSmaFromPrices(prices, 21);
+  const sma200 = calculateSmaFromPrices(prices, 200);
+  if (sma21 == null || sma200 == null) {
+    return "There is not enough USDT history to confirm the 21/200 SMA trend, so do not assume a bullish or bearish bias.";
   }
 
-  const delta = smma21 - smma200;
-  const threshold = Math.max(Math.abs(smma200) * 0.0005, 1e-9);
+  const delta = sma21 - sma200;
+  const threshold = Math.max(Math.abs(sma200) * 0.0005, 1e-9);
   if (delta > threshold) {
-    return `The 21 SMMA is above the 200 SMMA (${smma21.toFixed(2)} vs ${smma200.toFixed(2)}), suggesting bullish trend context.`;
+    return `The 21 SMA is above the 200 SMA (${sma21.toFixed(2)} vs ${sma200.toFixed(2)}) on Binance USDT, suggesting bullish trend context.`;
   }
   if (delta < -threshold) {
-    return `The 21 SMMA is below the 200 SMMA (${smma21.toFixed(2)} vs ${smma200.toFixed(2)}), suggesting bearish trend context.`;
+    return `The 21 SMA is below the 200 SMA (${sma21.toFixed(2)} vs ${sma200.toFixed(2)}) on Binance USDT, suggesting bearish trend context.`;
   }
-  return `The 21 SMMA is very close to the 200 SMMA (${smma21.toFixed(2)} vs ${smma200.toFixed(2)}), suggesting neutral trend context.`;
+  return `The 21 SMA is very close to the 200 SMA (${sma21.toFixed(2)} vs ${sma200.toFixed(2)}) on Binance USDT, suggesting neutral trend context.`;
 }
 
 const PATTERN_DETECTION_PROMPT = `You are an expert technical analyst specializing in chart pattern recognition. Analyze the given market data and identify any trading patterns that may be forming or confirmed.
@@ -118,11 +116,17 @@ export async function analyzePatterns(
     if (!openai) {
       return [];
     }
-    if (!priceData?.length) {
+    const coin = normalizeMarketCoin(symbol);
+    const usdt = coin
+      ? await getBinanceUsdtCandles(coin, timeframe || "1m", 400)
+      : [];
+    const closes = usdt.length
+      ? usdt.map((c) => parseFloat(c.c)).filter((n) => Number.isFinite(n))
+      : (priceData ?? []);
+    if (!closes.length) {
       return [];
     }
-    const mockPriceData = priceData;
-    const smmaTrendSummary = buildSmmaTrendSummary(mockPriceData);
+    const smaTrendSummary = buildSmaTrendSummary(closes);
     
     const response = await openai.chat.completions.create({
       model: "gpt-5.1",
@@ -130,16 +134,16 @@ export async function analyzePatterns(
         { role: "system", content: PATTERN_DETECTION_PROMPT },
         { 
           role: "user", 
-          content: `Analyze this market data for ${symbol} on the ${timeframe} timeframe.
+          content: `Analyze this Binance USDT market data for ${symbol} on the ${timeframe} timeframe (Crypto Lifer 21/200 SMA context; do not use USDC).
 
 Recent price data (last 50 candles close prices):
-${JSON.stringify(mockPriceData.slice(-50))}
+${JSON.stringify(closes.slice(-50))}
 
-Current price: ${mockPriceData[mockPriceData.length - 1]}
-High: ${Math.max(...mockPriceData.slice(-20))}
-Low: ${Math.min(...mockPriceData.slice(-20))}
+Current price: ${closes[closes.length - 1]}
+High: ${Math.max(...closes.slice(-20))}
+Low: ${Math.min(...closes.slice(-20))}
 
-${smmaTrendSummary}
+${smaTrendSummary}
 
 Identify any patterns forming or confirmed in this data.`
         }
@@ -216,7 +220,7 @@ const EMPTY_MARKET: MarketCondition = {
   above5mSma200: false,
 };
 
-/** Live SMMA 21/200 from Hyperliquid candles (matches in-app Hyperliquid chart math). */
+/** Live SMMA 21/200 from Binance USDT (Crypto Lifer), not Hyperliquid USDC. */
 export async function getMarketCondition(symbol: string): Promise<MarketCondition> {
   const coin = normalizeMarketCoin(symbol);
   if (!coin) {
@@ -224,15 +228,12 @@ export async function getMarketCondition(symbol: string): Promise<MarketConditio
   }
 
   try {
-    const now = Date.now();
-    const span1m = 250 * 60 * 1000;
-    const span5m = 250 * 5 * 60 * 1000;
-    const [c1, c5] = await Promise.all([
-      getCandles(coin, "1m", now - span1m, now, 250),
-      getCandles(coin, "5m", now - span5m, now, 250),
+    const [u1, u5] = await Promise.all([
+      getBinanceUsdtCandles(coin, "1m", 250),
+      getBinanceUsdtCandles(coin, "5m", 250),
     ]);
-    const s1 = calculateSMAFromCandles(c1);
-    const s5 = calculateSMAFromCandles(c5);
+    const s1 = calculateStrategySMA(undefined, u1, "1m");
+    const s5 = calculateStrategySMA(undefined, u5, "5m");
     if (!s1 || !s5) {
       return { ...EMPTY_MARKET, symbol: coin };
     }

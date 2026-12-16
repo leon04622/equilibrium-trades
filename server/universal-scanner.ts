@@ -3,7 +3,7 @@
  * **unfiltered geometry** (SMMA is advisory on each signal, not a veto). See `MultiPatternEngine.ts`.
  */
 import pLimit from "p-limit";
-import { getCandles, getSpotAtIndexDisplayMap, type HyperliquidCandle } from "./hyperliquid";
+import { getSpotAtIndexDisplayMap, type HyperliquidCandle } from "./hyperliquid";
 import {
   GLOBAL_SCANNER_BATCH_SIZE,
   GLOBAL_SCANNER_BATCH_DELAY_MS,
@@ -20,11 +20,12 @@ import {
   patternScanCandleLimitForInterval,
 } from "./scanner-controller";
 import {
-  calculateSMAFromCandles,
+  calculateStrategySMA,
   detectCrossover,
   getPatternStructuralBias,
   type DetectedPattern,
 } from "./sma-detection";
+import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
@@ -116,10 +117,14 @@ export interface EducationalPatternSignal {
   apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
 }
 
-export function inferMarketBias(candles: HyperliquidCandle[]): { bias: MarketBias; label: string } {
-  const sma = calculateSMAFromCandles(candles);
+export function inferMarketBias(
+  candles: HyperliquidCandle[],
+  usdtCandles?: HyperliquidCandle[],
+  interval?: string,
+): { bias: MarketBias; label: string } {
+  const sma = calculateStrategySMA(candles, usdtCandles, interval);
   if (!sma) {
-    return { bias: "neutral_choppy", label: "Insufficient history for 21/200 SMMA bias." };
+    return { bias: "neutral_choppy", label: "USDT 21/200 unavailable (need Binance USDT history)." };
   }
   const { highs, lows } = findPivotHighsLows(candles, 3);
   const hh = highs.slice(-4);
@@ -147,7 +152,7 @@ export function inferMarketBias(candles: HyperliquidCandle[]): { bias: MarketBia
   if (sma.sma21 > sma.sma200 * 1.00015) bias = "bullish";
   else if (sma.sma21 < sma.sma200 * 0.99985) bias = "bearish";
   else bias = "neutral_choppy";
-  const sm = `21 SMMA ${sma.sma21 > sma.sma200 ? "above" : sma.sma21 < sma.sma200 ? "below" : "near"} 200 SMMA (trend-first).`;
+  const sm = `21 SMA ${sma.sma21 > sma.sma200 ? "above" : sma.sma21 < sma.sma200 ? "below" : "near"} 200 SMA (USDT trend-first).`;
   return { bias, label: [sm, ...parts].join(" ") };
 }
 
@@ -239,7 +244,7 @@ function stableLevelKey(value: number): string {
 function buildEducationalSignalFromCandidate(
   coin: string,
   timeframe: string,
-  currentSMA: NonNullable<ReturnType<typeof calculateSMAFromCandles>>,
+  currentSMA: NonNullable<ReturnType<typeof calculateStrategySMA>>,
   row: { p: DetectedPattern; volumeOk: boolean },
   marketBias: MarketBias,
   marketBiasLabel: string,
@@ -280,15 +285,15 @@ function buildEducationalSignalFromCandidate(
   if (structural === "bullish") {
     const aligned = price > s21 && price > s200;
     maFilterReason = aligned
-      ? "Pattern shown — price above both 21/200 SMMA (context aligns)."
-      : "Pattern shown — geometry is valid; SMMA is advisory (price not above both MAs).";
+      ? "Pattern shown — price above both USDT 21/200 SMA (context aligns)."
+      : "Pattern shown — geometry is valid; USDT SMA is advisory (price not above both MAs).";
   } else if (structural === "bearish") {
     const aligned = price < s21 && price < s200;
     maFilterReason = aligned
-      ? "Pattern shown — price below both 21/200 SMMA (context aligns)."
-      : "Pattern shown — geometry is valid; SMMA is advisory (price not below both MAs).";
+      ? "Pattern shown — price below both USDT 21/200 SMA (context aligns)."
+      : "Pattern shown — geometry is valid; USDT SMA is advisory (price not below both MAs).";
   } else {
-    maFilterReason = "Neutral geometry — use SMMA and higher timeframe for direction.";
+    maFilterReason = "Neutral geometry — use USDT 21/200 SMA and higher timeframe for direction.";
   }
 
   const smaRelationship = `${marketBiasLabel} Pattern: ${best.p.displayName}.`;
@@ -306,7 +311,7 @@ function buildEducationalSignalFromCandidate(
 
   const apexPrefix =
     apexTier === "high_probability_trend_aligned"
-      ? "High Probability — Apex pole + flag geometry (not SMMA-filtered). "
+      ? "High Probability — Apex pole + flag geometry (not SMA-filtered). "
       : "";
 
   const apexNoteForRow = sameApex ? apexResult.note : "";
@@ -344,9 +349,7 @@ function buildEducationalSignalFromCandidate(
 }
 
 /**
- * Last-`limit` candles per interval.
- * Uses the short in-memory candle cache in `getCandles()` so repeated 1m/3m/5m scans
- * do not refetch every market on every poll.
+ * Last-`limit` Binance USDT candles per interval (Crypto Lifer 21/200 source).
  */
 export async function fetchMtfCandleBundle(
   coin: string,
@@ -356,13 +359,13 @@ export async function fetchMtfCandleBundle(
 ): Promise<Record<string, HyperliquidCandle[]>> {
   const ivs = intervals.length > 0 ? intervals : [...UNIVERSAL_SCAN_TIMEFRAMES];
   const resolveLimit = (interval: string) =>
-    typeof limit === "function" ? limit(interval) : limit;
+    typeof limit === "function" ? limit(interval) : Math.min(limit, 1500);
 
   if (opts?.throttleSequential) {
     const out: Record<string, HyperliquidCandle[]> = {};
     for (const interval of ivs) {
       const lim = resolveLimit(interval);
-      out[interval] = await getCandles(coin, interval, undefined, undefined, lim);
+      out[interval] = await getBinanceUsdtCandles(coin, interval, lim);
     }
     return out;
   }
@@ -371,7 +374,7 @@ export async function fetchMtfCandleBundle(
     ivs.map((interval) =>
       candleFetchLimit(async () => {
         const lim = resolveLimit(interval);
-        const candles = await getCandles(coin, interval, undefined, undefined, lim);
+        const candles = await getBinanceUsdtCandles(coin, interval, lim);
         return [interval, candles] as const;
       }),
     ),
@@ -387,12 +390,12 @@ export async function analyzeEducationalUniversal(
   // Must match `scanOneCoinMtf` gate. Shorter TFs only fetch up to 320 bars
   // (`patternScanCandleLimitForInterval`); requiring 400 here zeroed all fast-TF signals.
   if (candles.length < PATTERN_SCAN_MIN_BARS) return [];
-  const currentSMA = calculateSMAFromCandles(candles);
+  const currentSMA = calculateStrategySMA(candles, candles, timeframe);
   if (!currentSMA) return [];
 
-  const { bias: marketBias, label: marketBiasLabel } = inferMarketBias(candles);
+  const { bias: marketBias, label: marketBiasLabel } = inferMarketBias(candles, candles, timeframe);
   const prev = candles.slice(0, -5);
-  const prevSma = calculateSMAFromCandles(prev);
+  const prevSma = calculateStrategySMA(prev, prev, timeframe);
   const crossover = detectCrossover(currentSMA, prevSma);
 
   // Opposing-direction pattern pairs are deduped inside (per coin × timeframe — every TF in MTF scans).
@@ -418,7 +421,7 @@ export async function analyzeEducationalUniversal(
         coin,
         timeframe,
         bias: crossBias,
-        patternName: `21/200 SMMA ${crossover === "bullish_crossover" ? "Bullish" : "Bearish"} Crossover`,
+        patternName: `21/200 SMA ${crossover === "bullish_crossover" ? "Bullish" : "Bearish"} Crossover`,
         patternStatus: "developed",
         sma21: currentSMA.sma21,
         sma200: currentSMA.sma200,
@@ -431,11 +434,11 @@ export async function analyzeEducationalUniversal(
         maFilterReason:
           crossover === "bullish_crossover"
             ? price > currentSMA.sma21 && price > currentSMA.sma200
-              ? "Crossover shown — price above both 21/200 SMMA (context aligns)."
-              : "Crossover shown — geometry/regime event; SMMA position is advisory only."
+              ? "Crossover shown — price above both USDT 21/200 SMA (context aligns)."
+              : "Crossover shown — geometry/regime event; USDT SMA position is advisory only."
             : price < currentSMA.sma21 && price < currentSMA.sma200
-              ? "Crossover shown — price below both 21/200 SMMA (context aligns)."
-              : "Crossover shown — geometry/regime event; SMMA position is advisory only.",
+              ? "Crossover shown — price below both USDT 21/200 SMA (context aligns)."
+              : "Crossover shown — geometry/regime event; USDT SMA position is advisory only.",
         marketBiasLabel,
         apexEngineNote: apexResult.note,
         apexScanState: apexResult.scanState,

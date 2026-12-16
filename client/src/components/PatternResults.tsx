@@ -142,11 +142,11 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
 
         <div className="grid grid-cols-3 gap-2 md:gap-3 pt-1 border-t">
           <div>
-            <p className="text-[10px] md:text-xs text-muted-foreground">21 SMMA</p>
+            <p className="text-[10px] md:text-xs text-muted-foreground">USDT SMA 21</p>
             <p className="font-mono text-xs md:text-sm">${formatPrice(signal.sma21)}</p>
           </div>
           <div>
-            <p className="text-[10px] md:text-xs text-muted-foreground">200 SMMA</p>
+            <p className="text-[10px] md:text-xs text-muted-foreground">USDT SMA 200</p>
             <p className="font-mono text-xs md:text-sm">${formatPrice(signal.sma200)}</p>
           </div>
           <div>

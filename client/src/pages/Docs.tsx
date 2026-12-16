@@ -63,10 +63,11 @@ export default function Docs() {
         </CardHeader>
         <CardContent className="space-y-4 text-sm text-muted-foreground leading-relaxed">
           <p>
-            Charts use <strong className="text-foreground">21</strong> and{" "}
-            <strong className="text-foreground">200 SMMA</strong> as trend context. In simple terms, when the faster line
-            is above the slower line, the platform describes a stronger bullish environment; when it is below, the
-            environment is more bearish.
+            Charts use Binance <strong className="text-foreground">USDT</strong> candles and Crypto Lifer’s{" "}
+            <strong className="text-foreground">21 / 200 SMA</strong> (same as his TradingView LIFER_5ma, white 21 /
+            yellow 200). Hyperliquid is USDC-only for execution; strategy levels are never taken from USDC. When the
+            faster line is above the slower line, the platform describes a stronger bullish environment; when it is
+            below, the environment is more bearish.
           </p>
           <p>
             The scanner is <strong className="text-foreground">geometry first</strong>. If a wedge, flag, triangle, or

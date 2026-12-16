@@ -1,5 +1,6 @@
 // SMA Crossover & Pattern Detection System
-// Based on the 21/200 SMA Crossover Strategy from cryptolifer.com
+// Based on Crypto Lifer (cryptolifer.com / LIFER_5ma): 21 & 200 *simple* SMA on USDT.
+// He charts USDT on TradingView (not Hyperliquid USDC). Binance USDT klines are the feed.
 // 
 // PATTERNS DETECTED:
 // Continuation: Bull Flag, Bear Flag, Pennant, Ascending/Descending/Symmetrical Triangles
@@ -12,7 +13,8 @@
 // 4. ONLY signal entry after breakout is confirmed
 
 import pLimit from "p-limit";
-import { getCandles, HyperliquidCandle } from "./hyperliquid";
+import { HyperliquidCandle } from "./hyperliquid";
+import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 
 const DEFAULT_SCAN_TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -159,23 +161,20 @@ function scanPatternWindows(
   return [best];
 }
 
-// SMMA (Smoothed Moving Average) — matches Hyperliquid exactly
-// First value = SMA of first `period` bars; then SMMA = (prev * (period-1) + close) / period
-function calculateSMMA(prices: number[], period: number): number | null {
+/** Last-bar simple SMA (TradingView SMA, Crypto Lifer LIFER_5ma). */
+function calculateSimpleSMA(prices: number[], period: number): number | null {
   if (prices.length < period) return null;
-  let smma = prices.slice(0, period).reduce((sum, p) => sum + p, 0) / period;
-  for (let i = period; i < prices.length; i++) {
-    smma = (smma * (period - 1) + prices[i]) / period;
-  }
-  return smma;
+  let sum = 0;
+  for (let i = prices.length - period; i < prices.length; i++) sum += prices[i]!;
+  return sum / period;
 }
 
 export function calculateSMAFromCandles(candles: HyperliquidCandle[]): SMAValues | null {
   if (candles.length < 200) return null;
   
   const closePrices = candles.map(c => parseFloat(c.c));
-  const sma21 = calculateSMMA(closePrices, 21);
-  const sma200 = calculateSMMA(closePrices, 200);
+  const sma21 = calculateSimpleSMA(closePrices, 21);
+  const sma200 = calculateSimpleSMA(closePrices, 200);
   const lastCandle = candles[candles.length - 1];
   
   if (!sma21 || !sma200) return null;
@@ -186,6 +185,16 @@ export function calculateSMAFromCandles(candles: HyperliquidCandle[]): SMAValues
     price: parseFloat(lastCandle.c),
     timestamp: lastCandle.t,
   };
+}
+
+/** Crypto Lifer 21/200 — Binance USDT simple SMA only. Never Hyperliquid USDC. */
+export function calculateStrategySMA(
+  _hlCandles: HyperliquidCandle[] | undefined,
+  usdtCandles: HyperliquidCandle[] | undefined,
+  _interval?: string,
+): SMAValues | null {
+  if (!usdtCandles || usdtCandles.length < 200) return null;
+  return calculateSMAFromCandles(usdtCandles);
 }
 
 // Find swing highs and lows
@@ -895,27 +904,15 @@ export async function analyzeCoinForSignals(
     };
     
     const interval = intervalMap[timeframe] || "1m";
-    const candleMinutes: Record<string, number> = {
-      "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30,
-      "1h": 60, "2h": 120, "4h": 240, "1d": 1440,
-    };
-    
-    const minutes = candleMinutes[timeframe] || 1;
-    const requiredCandles = 350;
-    const durationMs = requiredCandles * minutes * 60 * 1000;
-    
-    const endTime = Date.now();
-    const startTime = endTime - durationMs;
-    
-    const candles = await getCandles(coin, interval, startTime, endTime);
+    const candles = await getBinanceUsdtCandles(coin, interval, 400);
     
     if (candles.length < 210) return null;
     
-    const currentSMA = calculateSMAFromCandles(candles);
+    const currentSMA = calculateStrategySMA(candles, candles, interval);
     if (!currentSMA) return null;
 
     const previousCandles = candles.slice(0, -5);
-    const previousSMA = calculateSMAFromCandles(previousCandles);
+    const previousSMA = calculateStrategySMA(previousCandles, previousCandles, interval);
     const crossover = detectCrossover(currentSMA, previousSMA);
 
     const patterns = collectPatternCandidates(candles, timeframe);
@@ -1023,20 +1020,8 @@ export async function getSMAStatus(
       "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d",
     };
     const interval = intervalMap[timeframe] || "1m";
-    
-    const candleMinutes: Record<string, number> = {
-      "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30,
-      "1h": 60, "2h": 120, "4h": 240, "1d": 1440,
-    };
-    const minutes = candleMinutes[timeframe] || 1;
-    const requiredCandles = 250;
-    const durationMs = requiredCandles * minutes * 60 * 1000;
-    
-    const endTime = Date.now();
-    const startTime = endTime - durationMs;
-    
-    const candles = await getCandles(coin, interval, startTime, endTime);
-    const sma = calculateSMAFromCandles(candles);
+    const usdtCandles = await getBinanceUsdtCandles(coin, interval, 400);
+    const sma = calculateStrategySMA(undefined, usdtCandles, interval);
     
     if (!sma) return null;
     

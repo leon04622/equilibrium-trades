@@ -14,6 +14,7 @@ import {
   getPerpExchangeAggregates,
   getSpotAtIndexDisplayMap,
 } from "./hyperliquid";
+import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 import { scanForSignals, getSMAStatus } from "./sma-detection";
 import {
   scanForEducationalPatterns,
@@ -1401,6 +1402,20 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error fetching candles:", error);
       res.status(500).json({ error: "Failed to fetch candles" });
+    }
+  });
+
+  /** Binance USDT klines for 21/200 strategy overlay (Crypto Lifer USDT charts vs HL USDC). */
+  app.get("/api/reference/usdt-candles/:coin", async (req: Request, res: Response) => {
+    try {
+      const interval = String(req.query.interval || "1m");
+      const parsedLimit = req.query.limit != null ? parseInt(String(req.query.limit), 10) : NaN;
+      const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 50), 1500) : 1000;
+      const candles = await getBinanceUsdtCandles(req.params.coin, interval, limit);
+      res.json(candles);
+    } catch (error) {
+      console.error("Error fetching USDT reference candles:", error);
+      res.status(500).json({ error: "Failed to fetch USDT reference candles" });
     }
   });
 

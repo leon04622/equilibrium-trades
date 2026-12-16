@@ -1,4 +1,4 @@
-import { calcSMMA } from "../lib/smma-math";
+import { calcSimpleSMA } from "../lib/smma-math";
 import type { Time } from "lightweight-charts";
 
 export type SmmaWorkerResult = {
@@ -24,8 +24,8 @@ self.onmessage = (e: MessageEvent<{ id: number; closes: number[]; times: Time[] 
     self.postMessage(empty);
     return;
   }
-  const sma21 = calcSMMA(closes, times, 21);
-  const sma200 = closes.length >= 200 ? calcSMMA(closes, times, 200) : [];
+  const sma21 = calcSimpleSMA(closes, times, 21);
+  const sma200 = closes.length >= 200 ? calcSimpleSMA(closes, times, 200) : [];
   const last21 = sma21.length > 0 ? sma21[sma21.length - 1]! : null;
   const last200 = sma200.length > 0 ? sma200[sma200.length - 1]! : null;
   let smaStatus: SmmaWorkerResult["smaStatus"] = null;
