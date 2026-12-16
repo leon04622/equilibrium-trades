@@ -1419,8 +1419,16 @@ export async function registerRoutes(
       "4h": 5000,
       "1d": 5000,
     };
-    // Fire all in parallel, don't await — respond immediately
-    Promise.all(ALL_INTERVALS.map((tf) => getCandles(coin, tf, undefined, undefined, chartHistoryLimits[tf] ?? 3000))).catch(() => {});
+    // Sequential after respond — parallel prewarm competed with the visible chart request and made first load slow.
+    void (async () => {
+      for (const tf of ALL_INTERVALS) {
+        try {
+          await getCandles(coin, tf, undefined, undefined, chartHistoryLimits[tf] ?? 3000);
+        } catch {
+          /* ignore */
+        }
+      }
+    })();
     res.json({ ok: true });
   });
 
