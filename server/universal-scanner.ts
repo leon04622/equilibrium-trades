@@ -25,7 +25,7 @@ import {
   getPatternStructuralBias,
   type DetectedPattern,
 } from "./sma-detection";
-import { getBinanceUsdtCandles } from "./binance-usdt-candles";
+import { getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-candles";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
@@ -465,6 +465,7 @@ type CoinScanDiagnostics = {
   coin: string;
   len1m: number;
   candle1mLastTs?: number;
+  skippedNoUsdt?: boolean;
 };
 
 async function scanOneCoinMtf(
@@ -472,6 +473,11 @@ async function scanOneCoinMtf(
   timeframes: string[],
 ): Promise<{ signals: EducationalPatternSignal[]; diag: CoinScanDiagnostics }> {
   const orderedTf = prioritizeScanTimeframes(timeframes);
+  const probeTf = orderedTf[0] || "5m";
+  const probe = await getBinanceUsdtCandleFeed(coin, probeTf, 50);
+  if (probe.reason === "no_pair" || probe.reason === "unsupported_interval") {
+    return { signals: [], diag: { coin, len1m: 0, skippedNoUsdt: true } };
+  }
   const intervals = intervalsForPatternScan(orderedTf);
   const fastIvs = intervals.filter((iv) => isFastTrackTimeframe(iv));
   const slowIvs = intervals.filter((iv) => !isFastTrackTimeframe(iv));
@@ -508,6 +514,7 @@ export interface PatternScanMeta {
   coinCount: number;
   durationMs: number;
   signalCount: number;
+  skippedNoUsdtPair?: number;
 }
 
 /**
@@ -532,6 +539,7 @@ export async function scanForEducationalPatterns(
   const wants1m = uniqueTf.includes("1m");
 
   const flat: EducationalPatternSignal[] = [];
+  let skippedNoUsdtPair = 0;
   const batches = chunkArray(coins, batchSize);
 
   for (let bi = 0; bi < batches.length; bi++) {
@@ -540,7 +548,8 @@ export async function scanForEducationalPatterns(
       batch.map(async (coin) => {
         try {
           const { signals, diag } = await scanOneCoinMtf(coin, uniqueTf);
-          if (monitoring && wants1m) {
+          if (diag.skippedNoUsdt) skippedNoUsdtPair += 1;
+          if (monitoring && wants1m && !diag.skippedNoUsdt) {
             if (diag.len1m < PATTERN_SCAN_MIN_BARS && coin !== "BTC") {
               alt1mThinOrEmpty++;
             }
@@ -596,6 +605,6 @@ export async function scanForEducationalPatterns(
   const durationMs = Date.now() - startedAt;
   return {
     patterns: flat,
-    meta: { coinCount: coins.length, durationMs, signalCount: flat.length },
+    meta: { coinCount: coins.length, durationMs, signalCount: flat.length, skippedNoUsdtPair },
   };
 }

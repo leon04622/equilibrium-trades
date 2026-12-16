@@ -51,6 +51,7 @@ export type PatternScanSummaryMeta = {
   source: PatternScanSource;
   coinsPreview: string;
   volumeCapMax: number | null;
+  skippedNoUsdtPair?: number;
 };
 
 const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSignal }) {
@@ -254,6 +255,18 @@ export function PatternResults({
           </AlertDescription>
         </Alert>
       )}
+
+      {!isError && (scanMeta?.skippedNoUsdtPair ?? 0) > 0 ? (
+        <Alert className="border-amber-500/45 bg-amber-500/[0.07]">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+          <AlertTitle className="text-amber-900 dark:text-amber-100">No Binance USDT pair</AlertTitle>
+          <AlertDescription className="text-xs sm:text-sm text-muted-foreground">
+            Skipped {scanMeta?.skippedNoUsdtPair} Hyperliquid market
+            {(scanMeta?.skippedNoUsdtPair ?? 0) === 1 ? "" : "s"} with no USDT pair. Patterns are hidden because
+            USDC price action and 21/200 SMA would not match Crypto Lifer&apos;s USDT chart.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {!isError && scanMeta?.volumeCapMax != null ? (
         <Alert className="border-orange-500/45 bg-orange-500/[0.07]">

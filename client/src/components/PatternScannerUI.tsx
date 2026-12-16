@@ -26,6 +26,7 @@ type PatternScanPayload = {
     source: PatternScanSource;
     coinsPreview: string;
     volumeCapMax: number | null;
+    skippedNoUsdtPair?: number;
   };
 };
 
@@ -127,6 +128,10 @@ async function fetchPatternScanPayload(
     source,
     coinsPreview: (response.headers.get("X-Pattern-Scan-Coins-Preview") || "").trim(),
     volumeCapMax: Number.isFinite(capN) && capN > 0 ? capN : null,
+    skippedNoUsdtPair: (() => {
+      const n = Number(response.headers.get("X-Pattern-Scan-No-Usdt") || 0);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    })(),
   };
   const patterns = (await response.json()) as PatternSignal[];
   return { patterns, meta };
@@ -360,6 +365,7 @@ export function PatternScannerUI() {
       source: parts[0]!.source,
       coinsPreview: parts[0]!.coinsPreview || parts[1]?.coinsPreview || "",
       volumeCapMax: parts[0]!.volumeCapMax ?? parts[1]?.volumeCapMax ?? null,
+      skippedNoUsdtPair: Math.max(...parts.map((p) => p.skippedNoUsdtPair ?? 0)),
     };
   }, [isError, fastQuery.data, slowQuery.data, signals.length]);
 

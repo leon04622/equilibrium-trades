@@ -80,6 +80,48 @@ interface PatternChartProps {
   lockPremiumIndicatorStack?: boolean;
 }
 
+type UsdtFeedReason = "ok" | "no_pair" | "unsupported_interval" | "fetch_error";
+type UsdtCandleFeed = {
+  candles: CandleData[];
+  available: boolean;
+  symbol: string | null;
+  reason: UsdtFeedReason;
+};
+
+function parseUsdtCandleFeed(raw: unknown): UsdtCandleFeed {
+  if (Array.isArray(raw)) {
+    const candles = raw as CandleData[];
+    return {
+      candles,
+      available: candles.length >= 21,
+      symbol: null,
+      reason: candles.length >= 21 ? "ok" : "no_pair",
+    };
+  }
+  if (raw && typeof raw === "object") {
+    const o = raw as Partial<UsdtCandleFeed>;
+    const candles = Array.isArray(o.candles) ? o.candles : [];
+    const reason: UsdtFeedReason =
+      o.reason === "ok" || o.reason === "no_pair" || o.reason === "unsupported_interval" || o.reason === "fetch_error"
+        ? o.reason
+        : candles.length >= 21
+          ? "ok"
+          : "no_pair";
+    return {
+      candles,
+      available: Boolean(o.available) && candles.length >= 21,
+      symbol: o.symbol ?? null,
+      reason,
+    };
+  }
+  return { candles: [], available: false, symbol: null, reason: "fetch_error" };
+}
+
+const USDT_NO_PAIR_WARNING =
+  "No Binance USDT pair for this Hyperliquid market. Patterns and 21/200 SMA are hidden — USDC price action and averages would not match Crypto Lifer's USDT chart.";
+const USDT_FEED_DOWN_WARNING =
+  "Binance USDT data is unavailable right now. Patterns and SMA are hidden — Hyperliquid USDC would show different price action and 21/200 levels.";
+
 interface CandleData {
   t: number;
   o: number | string;
@@ -450,20 +492,20 @@ function PatternChartComponent({
   const usdtHistoryLimit = Math.min(historyLimit, 1500);
   const usdtQueryKey = `/api/reference/usdt-candles/${coin}?interval=${interval}&limit=${usdtHistoryLimit}`;
   const {
-    data: usdtCandles,
-  } = useQuery<CandleData[]>({
+    data: usdtFeed,
+    isFetched: usdtFeedFetched,
+  } = useQuery<UsdtCandleFeed>({
     queryKey: [usdtQueryKey],
-    enabled: !coin.startsWith("@"),
     refetchInterval: candlePollMs,
     staleTime: Math.max(1_000, Math.floor(candlePollMs * 0.75)),
     retry: false,
     queryFn: async ({ signal }) => {
       const res = await fetch(usdtQueryKey, { signal, credentials: "include" });
-      if (!res.ok) return [];
-      const raw = (await res.json()) as CandleData[];
-      return Array.isArray(raw) ? raw : [];
+      if (!res.ok) return parseUsdtCandleFeed(null);
+      return parseUsdtCandleFeed(await res.json());
     },
   });
+  const usdtCandles = usdtFeed?.candles;
 
   const usdtCandlesRef = useRef(usdtCandles);
   usdtCandlesRef.current = usdtCandles;
@@ -513,7 +555,14 @@ function PatternChartComponent({
     },
   });
 
-  const usdtStrategyLive = (usdtCandles?.length ?? 0) >= 21;
+  const usdtStrategyLive = Boolean(usdtFeed?.available && (usdtCandles?.length ?? 0) >= 21);
+  const usdtNoPair =
+    coin.startsWith("@") ||
+    (usdtFeedFetched &&
+      (usdtFeed?.reason === "no_pair" || usdtFeed?.reason === "unsupported_interval"));
+  const usdtBlocked = Boolean(usdtNoPair);
+  const usdtWarning =
+    usdtFeed?.reason === "fetch_error" ? USDT_FEED_DOWN_WARNING : USDT_NO_PAIR_WARNING;
   const displayCandles = usdtStrategyLive ? usdtCandles! : (candles ?? []);
 
   // Live Hyperliquid `candle` WebSocket — only when USDT chart is not the strategy feed.
@@ -592,8 +641,8 @@ function PatternChartComponent({
     refetch: refetchPatterns,
   } = useQuery<EducationalPatternSignal[]>({
     queryKey: ["trade-journal-patterns", coin, interval, walletForPatterns],
-    refetchInterval: patternScanEnabled && walletForPatterns ? 45_000 : false,
-    enabled: patternScanEnabled && Boolean(walletForPatterns),
+    refetchInterval: patternScanEnabled && walletForPatterns && !usdtNoPair ? 45_000 : false,
+    enabled: patternScanEnabled && Boolean(walletForPatterns) && !usdtNoPair,
     queryFn: async () => {
       const u = new URL("/api/signals/patterns", window.location.origin);
       u.searchParams.set("coins", coin);
@@ -1550,7 +1599,21 @@ function PatternChartComponent({
         </div>
 
         {/* Pattern readout — top-left on the price pane */}
-        {patternScanEnabled && activeSignal ? (
+        {usdtBlocked ? (
+          <Card
+            className={cn(
+              "absolute top-2 p-3 bg-[#1a2035]/95 backdrop-blur-sm border border-amber-700/50 shadow-xl max-w-[min(92vw,300px)] z-40 pointer-events-none",
+              patternOverlayLeft,
+            )}
+            data-testid="chart-usdt-unavailable"
+          >
+            <div className="flex items-center gap-1.5 mb-1.5">
+              <AlertCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span className="text-[11px] font-bold text-amber-300">USDT strategy unavailable</span>
+            </div>
+            <p className="text-[9px] text-[#c4cde0] leading-relaxed">{usdtWarning}</p>
+          </Card>
+        ) : patternScanEnabled && activeSignal ? (
           <Card
             className={cn(
               "absolute top-2 p-3 bg-[#1a2035]/95 backdrop-blur-sm border border-primary/30 shadow-xl max-w-[min(92vw,280px)] z-40 pointer-events-auto",

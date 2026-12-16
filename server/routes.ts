@@ -14,7 +14,7 @@ import {
   getPerpExchangeAggregates,
   getSpotAtIndexDisplayMap,
 } from "./hyperliquid";
-import { getBinanceUsdtCandles } from "./binance-usdt-candles";
+import { getBinanceUsdtCandleFeed } from "./binance-usdt-candles";
 import { scanForSignals, getSMAStatus } from "./sma-detection";
 import {
   scanForEducationalPatterns,
@@ -257,6 +257,9 @@ function setPatternScanInsightHeaders(
   res.setHeader("X-Pattern-Scan-Coins", String(opts.meta.coinCount));
   res.setHeader("X-Pattern-Scan-Duration-Ms", String(opts.meta.durationMs));
   res.setHeader("X-Pattern-Scan-Signals", String(opts.meta.signalCount));
+  if (opts.meta.skippedNoUsdtPair) {
+    res.setHeader("X-Pattern-Scan-No-Usdt", String(opts.meta.skippedNoUsdtPair));
+  }
   res.setHeader("X-Pattern-Scan-Cached", opts.cached ? "1" : "0");
   res.setHeader("X-Pattern-Scan-Source", opts.source);
   res.setHeader("X-Pattern-Scan-Coins-Preview", opts.coinsPreview);
@@ -1411,8 +1414,8 @@ export async function registerRoutes(
       const interval = String(req.query.interval || "1m");
       const parsedLimit = req.query.limit != null ? parseInt(String(req.query.limit), 10) : NaN;
       const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 50), 1500) : 1000;
-      const candles = await getBinanceUsdtCandles(req.params.coin, interval, limit);
-      res.json(candles);
+      const feed = await getBinanceUsdtCandleFeed(req.params.coin, interval, limit);
+      res.json(feed);
     } catch (error) {
       console.error("Error fetching USDT reference candles:", error);
       res.status(500).json({ error: "Failed to fetch USDT reference candles" });
