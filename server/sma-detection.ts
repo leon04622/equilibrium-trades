@@ -16,7 +16,7 @@ import pLimit from "p-limit";
 import { HyperliquidCandle } from "./hyperliquid";
 import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 import type { PatternSketch } from "@shared/pattern-sketch";
-import { sketchDouble, sketchFlagChannel, sketchTriangle, sketchWedge } from "./pattern-sketch";
+import { sketchDouble, sketchFlagChannel, sketchTriangle, sketchWedge, withTradeLevels } from "./pattern-sketch";
 
 const DEFAULT_SCAN_TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -314,7 +314,11 @@ function detectFlagPatternInFixedWindow(
       breakoutLevel: flagUpperBound,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 80 : status === "breakout_pending" ? 65 : 44,
-      sketch: sketchFlagChannel(poleCandles, flagCandles, true),
+      sketch: sketchFlagChannel(poleCandles, flagCandles, true, {
+        stopLoss: flagLowerBound - flagRange * 0.1,
+        takeProfit,
+        entry: entryPrice,
+      }),
     };
 
   } else {
@@ -374,7 +378,11 @@ function detectFlagPatternInFixedWindow(
       breakoutLevel: flagLowerBound,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 80 : status === "breakout_pending" ? 65 : 44,
-      sketch: sketchFlagChannel(poleCandles, flagCandles, false),
+      sketch: sketchFlagChannel(poleCandles, flagCandles, false, {
+        stopLoss: flagUpperBound + flagRange * 0.1,
+        takeProfit,
+        entry: entryPrice,
+      }),
     };
   }
 }
@@ -385,18 +393,14 @@ function detectFlagPatternInFixedWindow(
  */
 /** Same as sliding-window triangle/wedge logic: keep a forming offset when a higher-scoring breakout exists. */
 function detectFlagPatterns(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
-  if (candles.length < 60) return [];
+  const live = detectLiveFlagAtRightEdge(candles, isBullish, timeframe);
+  if (candles.length < 60) return live ? [live] : [];
   const maxOffset = Math.max(0, Math.min(candles.length - 60, 72));
-  const offsets: number[] = [];
-  for (let offset = 0; offset <= maxOffset; offset += 2) {
-    offsets.push(offset);
-  }
   let best: DetectedPattern | null = null;
   let bestScore = -1;
   let bestForming: DetectedPattern | null = null;
   let bestFormingConf = -1;
-  for (const o of offsets) {
-    if (candles.length < 60 + o) continue;
+  for (let o = 0; o <= maxOffset; o += 2) {
     const window = candles.slice(candles.length - 60 - o, candles.length - o);
     const p = detectFlagPatternInFixedWindow(window, isBullish, timeframe);
     if (!p) continue;
@@ -410,12 +414,97 @@ function detectFlagPatterns(candles: HyperliquidCandle[], isBullish: boolean, ti
       bestForming = p;
     }
   }
-  if (!best) return [];
+  if (live && live.status === "forming") {
+    const others = [bestForming, best].filter(
+      (p): p is DetectedPattern => !!p && !patternsLooselyEqual(p, live),
+    );
+    return [live, ...others].slice(0, 2);
+  }
+  if (!best) return live ? [live] : [];
   if (best.status === "forming") return [best];
   if (bestForming && !patternsLooselyEqual(best, bestForming)) {
     return [bestForming, best];
   }
   return [best];
+}
+
+/** Right-edge flag: pole then the current consolidation (what traders see now). */
+function detectLiveFlagAtRightEdge(
+  candles: HyperliquidCandle[],
+  isBullish: boolean,
+  timeframe: string,
+): DetectedPattern | null {
+  const n = candles.length;
+  if (n < 36) return null;
+  let best: DetectedPattern | null = null;
+  let bestScore = -1;
+  for (let flagLen = 8; flagLen <= 26; flagLen += 2) {
+    for (let poleLen = 10; poleLen <= 26; poleLen += 2) {
+      if (n < poleLen + flagLen) continue;
+      const pole = candles.slice(n - flagLen - poleLen, n - flagLen);
+      const flag = candles.slice(n - flagLen);
+      const p = evaluateLiveFlag(pole, flag, isBullish, timeframe);
+      if (!p) continue;
+      const sc = (p.status === "forming" ? 40 : 0) + p.confidence;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = p;
+      }
+    }
+  }
+  return best;
+}
+
+function evaluateLiveFlag(
+  pole: HyperliquidCandle[],
+  flag: HyperliquidCandle[],
+  isBullish: boolean,
+  timeframe: string,
+): DetectedPattern | null {
+  if (pole.length < 8 || flag.length < 6) return null;
+  const thresholds = getThresholds(timeframe);
+  const currentPrice = parseFloat(flag[flag.length - 1]!.c);
+  const poleTop = Math.max(...pole.map((c) => parseFloat(c.h)));
+  const poleBottom = Math.min(...pole.map((c) => parseFloat(c.l)));
+  const poleHeight = poleTop - poleBottom;
+  if (poleHeight <= 0) return null;
+  const poleHeightPct = (poleHeight / (isBullish ? poleBottom : poleTop)) * 100;
+  if (poleHeightPct < thresholds.minMovePercent * 0.9) return null;
+  const poleStartC = parseFloat(pole[0]!.c);
+  const poleEndC = parseFloat(pole[pole.length - 1]!.c);
+  if (isBullish && poleEndC <= poleStartC) return null;
+  if (!isBullish && poleEndC >= poleStartC) return null;
+  const flagHi = Math.max(...flag.map((c) => parseFloat(c.h)));
+  const flagLo = Math.min(...flag.map((c) => parseFloat(c.l)));
+  const flagRange = flagHi - flagLo;
+  if (flagRange / poleHeight > 0.72) return null;
+  if (isBullish) {
+    if (flagLo < poleBottom) return null;
+    if ((poleTop - flagLo) / poleHeight > 0.62) return null;
+  } else {
+    if (flagHi > poleTop) return null;
+    if ((flagHi - poleBottom) / poleHeight > 0.62) return null;
+  }
+  const inside = currentPrice <= flagHi * 1.0015 && currentPrice >= flagLo * 0.9985;
+  let status: DetectedPattern["status"] = inside ? "forming" : "breakout_pending";
+  if (isBullish && currentPrice > flagHi * 1.0025) status = "breakout_confirmed";
+  if (!isBullish && currentPrice < flagLo * 0.9975) status = "breakout_confirmed";
+  if (inside) status = "forming";
+  const entryPrice = isBullish ? flagHi : flagLo;
+  const stopLoss = isBullish ? flagLo - flagRange * 0.1 : flagHi + flagRange * 0.1;
+  const takeProfit = isBullish ? flagHi + poleHeight : flagLo - poleHeight;
+  return {
+    name: isBullish ? "bull_flag" : "bear_flag",
+    displayName: isBullish ? "Bull Flag" : "Bear Flag",
+    status,
+    entryPrice,
+    stopLoss,
+    takeProfit,
+    breakoutLevel: entryPrice,
+    currentPrice,
+    confidence: status === "forming" ? 54 : 70,
+    sketch: sketchFlagChannel(pole, flag, isBullish, { stopLoss, takeProfit, entry: entryPrice }),
+  };
 }
 
 // Detect Triangle patterns (Ascending, Descending, Symmetrical)
@@ -424,15 +513,16 @@ function detectTrianglePatternInWindow(
   isBullish: boolean,
   timeframe: string,
 ): DetectedPattern | null {
-  if (recentCandles.length < 40) return null;
+  if (recentCandles.length < 22) return null;
 
   const thresholds = getThresholds(timeframe);
   const { highs, lows } = findSwingPoints(recentCandles, 3);
 
   if (highs.length < 2 || lows.length < 2) return null;
 
-  const recentHighs = highs.slice(-3);
-  const recentLows = lows.slice(-3);
+  const midIdx = Math.floor(recentCandles.length * 0.4);
+  const recentHighs = highs.filter((h) => h.idx >= midIdx).slice(-3);
+  const recentLows = lows.filter((l) => l.idx >= midIdx).slice(-3);
 
   if (recentHighs.length < 2 || recentLows.length < 2) return null;
 
@@ -534,21 +624,24 @@ function detectTrianglePatternInWindow(
     breakoutLevel,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 60 : 48,
-    sketch: sketchTriangle(
-      recentCandles,
-      recentHighs,
-      recentLows,
-      patternName === "ascending_triangle"
-        ? "ascending"
-        : patternName === "descending_triangle"
-          ? "descending"
-          : "symmetrical",
+    sketch: withTradeLevels(
+      sketchTriangle(
+        recentCandles,
+        recentHighs,
+        recentLows,
+        patternName === "ascending_triangle"
+          ? "ascending"
+          : patternName === "descending_triangle"
+            ? "descending"
+            : "symmetrical",
+      ),
+      { stopLoss, takeProfit, entry: entryPrice },
     ),
   };
 }
 
 function detectTrianglePattern(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
-  return scanPatternWindows(candles, [40, 48, 56, 64, 72], 36, 3, (window) =>
+  return scanPatternWindows(candles, [24, 32, 40, 48], 18, 2, (window) =>
     detectTrianglePatternInWindow(window, isBullish, timeframe),
   );
 }
@@ -651,7 +744,11 @@ function detectDoublePatternInWindow(
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchDouble(recentCandles, h1, h2, neckline, true),
+          sketch: withTradeLevels(sketchDouble(recentCandles, h1, h2, neckline, true), {
+            stopLoss: avgHigh + patternHeight * 0.1,
+            takeProfit,
+            entry: entryPrice,
+          }),
         };
       }
     }
@@ -716,7 +813,11 @@ function detectDoublePatternInWindow(
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchDouble(recentCandles, l1, l2, neckline, false),
+          sketch: withTradeLevels(sketchDouble(recentCandles, l1, l2, neckline, false), {
+            stopLoss: avgLow - patternHeight * 0.1,
+            takeProfit,
+            entry: entryPrice,
+          }),
         };
       }
     }
@@ -741,7 +842,7 @@ function detectWedgePatternInWindow(
   mode: "rising" | "falling",
   timeframe: string,
 ): DetectedPattern | null {
-  if (recentCandles.length < 40) return null;
+  if (recentCandles.length < 22) return null;
 
   const thresholds = getThresholds(timeframe);
   const avgPrice = parseFloat(recentCandles[recentCandles.length - 1].c);
@@ -829,7 +930,11 @@ function detectWedgePatternInWindow(
       breakoutLevel: support,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
-      sketch: sketchWedge(recentCandles, recentHighs, recentLows, "rising"),
+      sketch: withTradeLevels(sketchWedge(recentCandles, recentHighs, recentLows, "rising"), {
+        stopLoss: resistance + range * 0.1,
+        takeProfit,
+        entry: entryPrice,
+      }),
     };
   }
 
@@ -868,7 +973,11 @@ function detectWedgePatternInWindow(
       breakoutLevel: resistance,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
-      sketch: sketchWedge(recentCandles, recentHighs, recentLows, "falling"),
+      sketch: withTradeLevels(sketchWedge(recentCandles, recentHighs, recentLows, "falling"), {
+        stopLoss: support - range * 0.1,
+        takeProfit,
+        entry: entryPrice,
+      }),
     };
   }
 
@@ -876,10 +985,10 @@ function detectWedgePatternInWindow(
 }
 
 function detectWedgePattern(candles: HyperliquidCandle[], timeframe: string): DetectedPattern[] {
-  const rising = scanPatternWindows(candles, [40, 48, 56, 64, 72], 36, 3, (window) =>
+  const rising = scanPatternWindows(candles, [24, 32, 40, 48], 18, 2, (window) =>
     detectWedgePatternInWindow(window, "rising", timeframe),
   );
-  const falling = scanPatternWindows(candles, [40, 48, 56, 64, 72], 36, 3, (window) =>
+  const falling = scanPatternWindows(candles, [24, 32, 40, 48], 18, 2, (window) =>
     detectWedgePatternInWindow(window, "falling", timeframe),
   );
   return [...rising, ...falling];

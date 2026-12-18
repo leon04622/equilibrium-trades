@@ -162,6 +162,38 @@ export function PatternAiOutline({
       );
     });
 
+    const w = chart.timeScale().width();
+    (sketch.levels ?? []).forEach((lvl, i) => {
+      const y = series.priceToCoordinate(lvl.price);
+      if (y == null || !Number.isFinite(y)) return;
+      const color =
+        lvl.role === "tp" ? "rgba(52, 211, 153, 0.95)" : lvl.role === "sl" ? "rgba(248, 113, 113, 0.95)" : "rgba(250, 204, 21, 0.9)";
+      const dash = lvl.role === "entry" ? "3 5" : "8 4";
+      nodes.push(
+        <line
+          key={`lvl-${i}`}
+          x1={8}
+          y1={y}
+          x2={Math.max(w - 8, 40)}
+          y2={y}
+          stroke={color}
+          strokeWidth={lvl.role === "entry" ? 1.1 : 1.5}
+          strokeDasharray={dash}
+        />,
+        <text
+          key={`lvl-lbl-${i}`}
+          x={Math.max(w - 8, 40) - 4}
+          y={y - 4}
+          textAnchor="end"
+          fill={color}
+          fontSize={10}
+          fontFamily="ui-sans-serif, system-ui"
+        >
+          {lvl.label} {lvl.price.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+        </text>,
+      );
+    });
+
     if (sketch.label) {
       const first = sketch.lines[0] ? toPx(chart, series, sketch.lines[0].a) : null;
       if (first) {

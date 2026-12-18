@@ -181,7 +181,11 @@ function buildBullFlag(
     breakoutLevel: flagHi,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 86 : status === "breakout_pending" ? 72 : 48,
-    sketch: sketchFlagChannel(pole, flag, true),
+    sketch: sketchFlagChannel(pole, flag, true, {
+      stopLoss: flagLo - flagRange * 0.1,
+      takeProfit,
+      entry: entryPrice,
+    }),
   };
 }
 
@@ -218,7 +222,11 @@ function buildBearFlag(
     breakoutLevel: flagLo,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 86 : status === "breakout_pending" ? 72 : 48,
-    sketch: sketchFlagChannel(pole, flag, false),
+    sketch: sketchFlagChannel(pole, flag, false, {
+      stopLoss: flagHi + flagRange * 0.1,
+      takeProfit,
+      entry: entryPrice,
+    }),
   };
 }
 

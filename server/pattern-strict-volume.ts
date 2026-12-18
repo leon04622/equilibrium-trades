@@ -74,24 +74,27 @@ export function detectStrictFlagWithVolume(
       const baseConf =
         status === "breakout_confirmed" ? 68 : status === "breakout_pending" ? 56 : 44;
       const confidence = Math.min(94, baseConf + (volumeOk ? 14 : 0));
+      const entryPrice = isBullish
+        ? status === "breakout_confirmed"
+          ? currentPrice
+          : flagUpper
+        : status === "breakout_confirmed"
+          ? currentPrice
+          : flagLower;
+      const stopLoss = isBullish ? flagLower - fr * 0.12 : flagUpper + fr * 0.12;
+      const takeProfit = isBullish ? flagUpper + poleHeight : flagLower - poleHeight;
 
       const pattern: DetectedPattern = {
         name: isBullish ? "bull_flag" : "bear_flag",
         displayName: isBullish ? "Bull Flag" : "Bear Flag",
         status,
-        entryPrice: isBullish
-          ? status === "breakout_confirmed"
-            ? currentPrice
-            : flagUpper
-          : status === "breakout_confirmed"
-            ? currentPrice
-            : flagLower,
-        stopLoss: isBullish ? flagLower - fr * 0.12 : flagUpper + fr * 0.12,
-        takeProfit: isBullish ? flagUpper + poleHeight : flagLower - poleHeight,
+        entryPrice,
+        stopLoss,
+        takeProfit,
         breakoutLevel: isBullish ? flagUpper : flagLower,
         currentPrice,
         confidence,
-        sketch: sketchFlagChannel(pole, flag, isBullish),
+        sketch: sketchFlagChannel(pole, flag, isBullish, { stopLoss, takeProfit, entry: entryPrice }),
       };
       return { pattern, volumeOk };
     }

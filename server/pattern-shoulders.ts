@@ -1,6 +1,6 @@
 import type { HyperliquidCandle } from "./hyperliquid";
 import type { DetectedPattern } from "./sma-detection";
-import { sketchHeadAndShoulders } from "./pattern-sketch";
+import { sketchHeadAndShoulders, withTradeLevels } from "./pattern-sketch";
 
 /** Pivot highs / lows (fractal) — H&S and market-bias copy. */
 export function findPivotHighsLows(
@@ -39,7 +39,8 @@ function headClearancePct(n: number): number {
  * right shoulder ~even with left, neckline through the two troughs.
  * Last-three-highs on a dump bounce is not a head and shoulders.
  */
-export function detectHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPattern | null {
+export function detectHeadAndShoulders(candles: HyperliquidCandle[], timeframe?: string): DetectedPattern | null {
+  if (timeframe === "1m" || timeframe === "3m") return null;
   if (candles.length < 80) return null;
   const slice = candles.slice(-Math.min(220, candles.length));
   const { highs, lows } = findPivotHighsLows(slice, 4);
@@ -106,7 +107,11 @@ export function detectHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPa
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, false),
+          sketch: withTradeLevels(sketchHeadAndShoulders(slice, L, H, R, neckline, false), {
+            stopLoss: H.price * 1.005,
+            takeProfit: neckline - height,
+            entry: neckline,
+          }),
         };
       }
     }
@@ -114,7 +119,8 @@ export function detectHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPa
   return best;
 }
 
-export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPattern | null {
+export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[], timeframe?: string): DetectedPattern | null {
+  if (timeframe === "1m" || timeframe === "3m") return null;
   if (candles.length < 80) return null;
   const slice = candles.slice(-Math.min(220, candles.length));
   const { highs, lows } = findPivotHighsLows(slice, 4);
@@ -181,7 +187,11 @@ export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[]): Det
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, true),
+          sketch: withTradeLevels(sketchHeadAndShoulders(slice, L, H, R, neckline, true), {
+            stopLoss: H.price * 0.995,
+            takeProfit: neckline + height,
+            entry: neckline,
+          }),
         };
       }
     }

@@ -3,6 +3,12 @@ export type PatternSketchPoint = { time: number; price: number };
 
 export type PatternSketchLine = { a: PatternSketchPoint; b: PatternSketchPoint };
 
+export type PatternSketchLevel = {
+  price: number;
+  label: string;
+  role: "tp" | "sl" | "entry";
+};
+
 /** Geometry from the detector so the AI chart can outline the same pattern as Signals. */
 export type PatternSketch = {
   lines: PatternSketchLine[];
@@ -10,4 +16,5 @@ export type PatternSketch = {
   /** Pivot dots (pattern touches). */
   anchors?: PatternSketchPoint[];
   label?: string;
+  levels?: PatternSketchLevel[];
 };

@@ -140,9 +140,9 @@ export function gatherMultiPatternCandidates(
     upsertByScore(candMap, { p: apexResult.pattern, volumeOk: !!apexResult.volumeOk });
   }
 
-  const hs = detectHeadAndShoulders(candles);
+  const hs = detectHeadAndShoulders(candles, timeframe);
   if (hs) upsertByScore(candMap, { p: hs, volumeOk: false });
-  const ihs = detectInverseHeadAndShoulders(candles);
+  const ihs = detectInverseHeadAndShoulders(candles, timeframe);
   if (ihs) upsertByScore(candMap, { p: ihs, volumeOk: false });
 
   const strictBull = detectStrictFlagWithVolume(candles, true);

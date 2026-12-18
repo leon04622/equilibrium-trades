@@ -1,5 +1,10 @@
 import type { HyperliquidCandle } from "./hyperliquid";
-import type { PatternSketch, PatternSketchLine, PatternSketchPoint } from "@shared/pattern-sketch";
+import type {
+  PatternSketch,
+  PatternSketchLevel,
+  PatternSketchLine,
+  PatternSketchPoint,
+} from "@shared/pattern-sketch";
 
 export type Swing = { idx: number; price: number };
 
@@ -61,6 +66,24 @@ function fillOf(upper: PatternSketchLine, lower: PatternSketchLine): PatternSket
   return [upper.a, upper.b, lower.b, lower.a];
 }
 
+export function withTradeLevels(
+  sketch: PatternSketch | undefined,
+  opts: { stopLoss?: number; takeProfit?: number; entry?: number },
+): PatternSketch | undefined {
+  if (!sketch) return undefined;
+  const levels: PatternSketchLevel[] = [...(sketch.levels ?? [])];
+  if (opts.entry != null && Number.isFinite(opts.entry)) {
+    levels.push({ price: opts.entry, label: "Entry / trigger", role: "entry" });
+  }
+  if (opts.stopLoss != null && Number.isFinite(opts.stopLoss)) {
+    levels.push({ price: opts.stopLoss, label: "SL", role: "sl" });
+  }
+  if (opts.takeProfit != null && Number.isFinite(opts.takeProfit)) {
+    levels.push({ price: opts.takeProfit, label: "TP (measured)", role: "tp" });
+  }
+  return { ...sketch, levels };
+}
+
 /** Ascending: flat resistance + rising support. Descending: falling resistance + flat support. Symmetrical: both slope in. */
 export function sketchTriangle(
   candles: HyperliquidCandle[],
@@ -73,7 +96,7 @@ export function sketchTriangle(
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[0]!;
   const l1 = lows[lows.length - 1]!;
-  const extra = 8;
+  const extra = 2;
   let upper: PatternSketchLine;
   let lower: PatternSketchLine;
   if (kind === "ascending") {
@@ -111,7 +134,7 @@ export function sketchWedge(
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[0]!;
   const l1 = lows[lows.length - 1]!;
-  const extra = 6;
+  const extra = 2;
   const upper = twoTouchLine(candles, h0.idx, h0.price, h1.idx, h1.price, extra);
   const lower = twoTouchLine(candles, l0.idx, l0.price, l1.idx, l1.price, extra);
   return {
@@ -158,13 +181,14 @@ function fractalPivots(candles: HyperliquidCandle[], lookback = 2) {
 }
 
 /**
- * Crypto Lifer / textbook flag: steep pole, then a short *parallelogram* channel
- * attached to the pole end (bear = slight upward bounce; bull = slight downward pullback).
+ * Crypto Lifer flag: the pole *ends at the flag base* (bear: bottom-left of the
+ * parallelogram; bull: top-left). TP = pole height from the trigger. SL = far side of flag.
  */
 export function sketchFlagChannel(
   pole: HyperliquidCandle[],
   flag: HyperliquidCandle[],
   bullish: boolean,
+  trade?: { stopLoss: number; takeProfit: number; entry: number },
 ): PatternSketch | undefined {
   if (pole.length < 2 || flag.length < 3) return undefined;
   const poleHi = extremeBar(pole, "high");
@@ -174,47 +198,62 @@ export function sketchFlagChannel(
   const end = bullish ? poleHi : poleLo;
   if (end.idx <= start.idx) return undefined;
 
-  const poleLine: PatternSketchLine = {
-    a: { time: tAt(pole, start.idx), price: start.price },
-    b: { time: tAt(pole, end.idx), price: end.price },
-  };
+  const tFlag0 = tAt(flag, 0);
+  const tFlagN = tAt(flag, flag.length - 1) + barStep(flag) * 1;
+  const dt = Math.max(1, tFlagN - tFlag0);
+  const flagHi = Math.max(...flag.map((c) => parseFloat(c.h)));
+  const flagLo = Math.min(...flag.map((c) => parseFloat(c.l)));
+  const height = Math.max(flagHi - flagLo, Math.abs(end.price) * 0.0012);
 
-  const t0 = tAt(flag, 0);
-  const t1 = tAt(flag, flag.length - 1) + barStep(flag) * 2;
-  const dt = Math.max(1, t1 - t0);
   const firstMid = (parseFloat(flag[0]!.h) + parseFloat(flag[0]!.l)) / 2;
   const lastMid =
     (parseFloat(flag[flag.length - 1]!.h) + parseFloat(flag[flag.length - 1]!.l)) / 2;
   let slope = (lastMid - firstMid) / dt;
-  const head = Math.max(...flag.slice(0, 3).map((c) => parseFloat(c.h)));
-  const foot = Math.min(...flag.slice(0, 3).map((c) => parseFloat(c.l)));
-  const height = Math.max(head - foot, Math.abs(end.price) * 0.0015);
-  const maxSlope = (height * 0.55) / dt;
+  const maxSlope = (height * 0.4) / dt;
   if (slope > maxSlope) slope = maxSlope;
   if (slope < -maxSlope) slope = -maxSlope;
-  if (!bullish && slope < 0) slope = Math.abs(slope) * 0.35;
-  if (bullish && slope > 0) slope = -Math.abs(slope) * 0.35;
+  if (!bullish && slope < 0) slope = 0.15 * maxSlope;
+  if (bullish && slope > 0) slope = -0.15 * maxSlope;
 
-  const lower0 = foot;
-  const upper0 = foot + height;
-  const upper: PatternSketchLine = {
-    a: { time: t0, price: upper0 },
-    b: { time: t1, price: upper0 + slope * dt },
+  // Bear: pole dumps into the BOTTOM-LEFT of the flag. Bull: pole rallies into the TOP-LEFT.
+  const base0 = bullish ? flagHi : flagLo;
+  const far0 = bullish ? flagHi - height : flagLo + height;
+  const poleLine: PatternSketchLine = {
+    a: { time: tAt(pole, start.idx), price: start.price },
+    b: { time: tFlag0, price: base0 },
   };
-  const lower: PatternSketchLine = {
-    a: { time: t0, price: lower0 },
-    b: { time: t1, price: lower0 + slope * dt },
+  const base: PatternSketchLine = {
+    a: { time: tFlag0, price: base0 },
+    b: { time: tFlagN, price: base0 + slope * dt },
   };
+  const far: PatternSketchLine = {
+    a: { time: tFlag0, price: far0 },
+    b: { time: tFlagN, price: far0 + slope * dt },
+  };
+  const upper = bullish ? base : far;
+  const lower = bullish ? far : base;
+  const trigger = { time: tFlagN, price: base0 + slope * dt };
+  const lines: PatternSketchLine[] = [poleLine, upper, lower];
+  if (trade && Number.isFinite(trade.takeProfit)) {
+    lines.push({
+      a: trigger,
+      b: { time: tFlagN + barStep(flag) * 10, price: trade.takeProfit },
+    });
+  }
 
-  return {
-    lines: [poleLine, upper, lower],
-    fill: fillOf(upper, lower),
-    anchors: [
-      { time: tAt(pole, start.idx), price: start.price },
-      { time: tAt(pole, end.idx), price: end.price },
-    ],
-    label: bullish ? "Bull flag" : "Bear flag",
-  };
+  return withTradeLevels(
+    {
+      lines,
+      fill: fillOf(upper, lower),
+      anchors: [
+        { time: tAt(pole, start.idx), price: start.price },
+        { time: tFlag0, price: base0 },
+        trigger,
+      ],
+      label: bullish ? "Bull flag" : "Bear flag",
+    },
+    trade ?? {},
+  );
 }
 
 export function sketchHeadAndShoulders(
@@ -248,8 +287,15 @@ export function sketchHeadAndShoulders(
       rightTroughIdx = i;
     }
   }
-  const extra = 6;
-  const neck = twoTouchLine(candles, leftTroughIdx, leftTrough, rightTroughIdx, rightTrough, extra);
+  const extra = 3;
+  const neckPx = (leftTrough + rightTrough) / 2;
+  const neck = horizontalLine(
+    candles,
+    Math.min(leftTroughIdx, rightTroughIdx),
+    Math.max(right.idx, left.idx),
+    neckPx,
+    extra,
+  );
   const p = (i: number, price: number): PatternSketchPoint => ({ time: tAt(candles, i), price });
   return {
     lines: [

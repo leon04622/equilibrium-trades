@@ -82,6 +82,7 @@ export function buildPatternOutlineFromCandles(
   // Double top/bottom must come from the detector (even closes + prior trend).
   // Do not invent a box from the last two swings — that is what painted false 5m "double tops".
   if (name.includes("double top") || name.includes("double bottom")) return null;
+  if (name.includes("head and shoulder")) return null;
 
   if (name.includes("ascending triangle")) {
     const res = Math.max(h0.price, h1.price);

@@ -271,7 +271,7 @@ function setPatternScanInsightHeaders(
 function patternScanCacheKey(walletKey: string, coinsParam: string, coins: string[], timeframes: string[]): string {
   const coinPart = coinsParam.trim() || [...coins].sort().join(",");
   const tfPart = [...timeframes].sort().join(",");
-  return `sketch6|${walletKey}|${coinPart}|${tfPart}`;
+  return `sketch7|${walletKey}|${coinPart}|${tfPart}`;
 }
 
 function prunePatternScanCache(): void {
