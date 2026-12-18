@@ -1,7 +1,12 @@
 /** Unix seconds — same units as lightweight-charts `Time`. */
 export type PatternSketchPoint = { time: number; price: number };
 
-export type PatternSketchLine = { a: PatternSketchPoint; b: PatternSketchPoint };
+export type PatternSketchLine = {
+  a: PatternSketchPoint;
+  b: PatternSketchPoint;
+  /** pole = solid impulse; channel/neck = dashed structure; target = measured move */
+  role?: "pole" | "channel" | "neck" | "target";
+};
 
 export type PatternSketchLevel = {
   price: number;

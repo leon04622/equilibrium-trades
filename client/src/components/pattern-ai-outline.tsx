@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
 import type { PatternSketch, PatternSketchPoint } from "@shared/pattern-sketch";
-import {
-  buildPatternOutlineFromCandles,
-  snapSketchToCandleTimes,
-  type OutlineCandle,
-} from "@/lib/pattern-outline-from-candles";
+import type { OutlineCandle } from "@/lib/pattern-outline-from-candles";
 
 type Bias = "bullish" | "bearish" | "neutral";
 
@@ -65,15 +61,9 @@ export function PatternAiOutline({
 
   const sketch = useMemo(() => {
     const server = serverSketch && serverSketch.lines.length >= 2 ? serverSketch : null;
-    const raw =
-      server ??
-      (patternName && candles && candles.length >= 30
-        ? buildPatternOutlineFromCandles(candles, patternName)
-        : null);
-    if (!raw) return null;
-    if (candles && candles.length > 0) return snapSketchToCandleTimes(raw, candles);
-    return raw;
-  }, [serverSketch, patternName, candles]);
+    if (server) return server;
+    return null;
+  }, [serverSketch]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -139,6 +129,9 @@ export function PatternAiOutline({
       const a = toPx(chart, series, line.a);
       const b = toPx(chart, series, line.b);
       if (!a || !b) return;
+      const role = line.role ?? "channel";
+      const color =
+        role === "target" ? "rgba(52, 211, 153, 0.95)" : role === "pole" ? stroke : stroke;
       nodes.push(
         <line
           key={`ln-${i}`}
@@ -146,9 +139,9 @@ export function PatternAiOutline({
           y1={a.y}
           x2={b.x}
           y2={b.y}
-          stroke={stroke}
-          strokeWidth={1.8}
-          strokeDasharray="7 5"
+          stroke={color}
+          strokeWidth={role === "pole" ? 2.2 : 1.7}
+          strokeDasharray={role === "pole" ? undefined : role === "target" ? "3 4" : "7 5"}
           strokeLinecap="round"
         />,
       );
@@ -163,33 +156,36 @@ export function PatternAiOutline({
     });
 
     const w = chart.timeScale().width();
+    const lastChannel = [...sketch.lines].reverse().find((ln) => ln.role === "channel" || ln.role === "neck") ?? sketch.lines[sketch.lines.length - 1];
+    const origin = lastChannel ? toPx(chart, series, lastChannel.b) : null;
+    const x1 = origin ? origin.x : Math.max(w * 0.62, 40);
+    const x2 = Math.min(w - 8, x1 + 90);
     (sketch.levels ?? []).forEach((lvl, i) => {
       const y = series.priceToCoordinate(lvl.price);
       if (y == null || !Number.isFinite(y)) return;
       const color =
         lvl.role === "tp" ? "rgba(52, 211, 153, 0.95)" : lvl.role === "sl" ? "rgba(248, 113, 113, 0.95)" : "rgba(250, 204, 21, 0.9)";
-      const dash = lvl.role === "entry" ? "3 5" : "8 4";
       nodes.push(
         <line
           key={`lvl-${i}`}
-          x1={8}
+          x1={x1}
           y1={y}
-          x2={Math.max(w - 8, 40)}
+          x2={x2}
           y2={y}
           stroke={color}
-          strokeWidth={lvl.role === "entry" ? 1.1 : 1.5}
-          strokeDasharray={dash}
+          strokeWidth={lvl.role === "entry" ? 1.1 : 1.6}
+          strokeDasharray={lvl.role === "entry" ? "3 5" : "6 4"}
         />,
         <text
           key={`lvl-lbl-${i}`}
-          x={Math.max(w - 8, 40) - 4}
+          x={x2}
           y={y - 4}
           textAnchor="end"
           fill={color}
           fontSize={10}
           fontFamily="ui-sans-serif, system-ui"
         >
-          {lvl.label} {lvl.price.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+          {lvl.label}
         </text>,
       );
     });

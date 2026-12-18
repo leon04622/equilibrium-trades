@@ -17,6 +17,7 @@ import {
 import { runApexGeometricFlagScan, type ApexGeometricResult } from "./ApexDetectionEngine";
 import { detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 import { detectStrictFlagWithVolume } from "./pattern-strict-volume";
+import { detectTextbookPatterns, refineWithTextbook } from "./textbook-geometry";
 
 /**
  * Bull/bear flags are continuation patterns. If 21 SMMA is below 200, do not emit a bull flag; if above,
@@ -129,6 +130,11 @@ export function gatherMultiPatternCandidates(
   const apexResult = runApexGeometricFlagScan(candles, timeframe);
   const candMap = new Map<string, { p: DetectedPattern; volumeOk: boolean }>();
 
+  for (const p of detectTextbookPatterns(candles, timeframe)) {
+    if (!flagAgreesWithTrendContext(p, sma, candles)) continue;
+    upsertByScore(candMap, { p, volumeOk: false });
+  }
+
   const base = collectPatternCandidates(candles, timeframe);
   sortPatternCandidatesByActionability(base);
   for (const p of base) {
@@ -155,9 +161,14 @@ export function gatherMultiPatternCandidates(
   }
 
   const rows = applyBeginnerOpposingFilters(
-    [...candMap.values()].sort(
-      (a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk),
-    ),
+    [...candMap.values()]
+      .map((row) => {
+        const refined = refineWithTextbook(candles, row.p, timeframe);
+        if (!refined?.sketch || refined.sketch.lines.length < 2) return null;
+        return { p: refined, volumeOk: row.volumeOk };
+      })
+      .filter((row): row is MultiPatternGatherRow => !!row)
+      .sort((a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk)),
   );
 
   let apexForUi = apexResult;
