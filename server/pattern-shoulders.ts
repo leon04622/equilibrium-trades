@@ -24,73 +24,167 @@ export function findPivotHighsLows(
   return { highs, lows };
 }
 
-/** Uses up to 200 recent bars so 4h/1d scans see full macro shoulders when candle depth ≥ 400. */
+function shoulderEvenPct(n: number): number {
+  // 5m bounce "shoulders" were ~1–3% apart — that is not H&S. Keep shoulders tight.
+  if (n < 120) return 0.45;
+  return 0.7;
+}
+
+function headClearancePct(n: number): number {
+  return n < 120 ? 0.35 : 0.5;
+}
+
+/**
+ * StockCharts / Investopedia H&S: prior advance, left shoulder, higher head,
+ * right shoulder ~even with left, neckline through the two troughs.
+ * Last-three-highs on a dump bounce is not a head and shoulders.
+ */
 export function detectHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPattern | null {
   if (candles.length < 80) return null;
-  const win = Math.min(200, candles.length);
-  const slice = candles.slice(-win);
-  const { highs, lows } = findPivotHighsLows(slice, 3);
+  const slice = candles.slice(-Math.min(220, candles.length));
+  const { highs, lows } = findPivotHighsLows(slice, 4);
   if (highs.length < 3) return null;
-  const L = highs[highs.length - 3];
-  const H = highs[highs.length - 2];
-  const R = highs[highs.length - 1];
-  if (!(L.idx < H.idx && H.idx < R.idx)) return null;
-  if (!(H.price > L.price && H.price > R.price)) return null;
-  const midSh = (L.price + R.price) / 2;
-  if (Math.abs(L.price - R.price) / midSh > 0.035) return null;
-  const between = slice.slice(L.idx, R.idx + 1);
-  const neckline = Math.min(...between.map((c) => parseFloat(c.l)));
-  if (neckline >= H.price * 0.995) return null;
-  const currentPrice = parseFloat(slice[slice.length - 1].c);
-  let status: DetectedPattern["status"] = "forming";
-  if (currentPrice < neckline * 0.997) status = "breakout_confirmed";
-  else if (currentPrice < neckline) status = "breakout_pending";
-  const height = H.price - neckline;
-  return {
-    name: "head_and_shoulders",
-    displayName: "Head and Shoulders",
-    status,
-    entryPrice: currentPrice,
-    stopLoss: H.price * 1.005,
-    takeProfit: neckline - height,
-    breakoutLevel: neckline,
-    currentPrice,
-    confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
-    sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, false),
-  };
+  const rangeHigh = Math.max(...slice.map((c) => parseFloat(c.h)));
+  const evenPct = shoulderEvenPct(slice.length);
+  const headPct = headClearancePct(slice.length);
+  const currentPrice = parseFloat(slice[slice.length - 1]!.c);
+
+  let best: DetectedPattern | null = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < highs.length - 2; i++) {
+    for (let j = i + 1; j < highs.length - 1; j++) {
+      for (let k = j + 1; k < highs.length; k++) {
+        const L = highs[i]!;
+        const H = highs[j]!;
+        const R = highs[k]!;
+        if (!(L.idx < H.idx && H.idx < R.idx)) continue;
+        if (!(H.price > L.price && H.price > R.price)) continue;
+        if (H.price < L.price * (1 + headPct / 100)) continue;
+        if (H.price < R.price * (1 + headPct / 100)) continue;
+        const midSh = (L.price + R.price) / 2;
+        if ((Math.abs(L.price - R.price) / midSh) * 100 > evenPct) continue;
+        if (H.price < rangeHigh * 0.996) continue;
+        if (L.idx < 16) continue;
+
+        const troughs = lows.filter((l) => l.idx > L.idx && l.idx < R.idx);
+        const leftT = troughs.filter((l) => l.idx > L.idx && l.idx < H.idx);
+        const rightT = troughs.filter((l) => l.idx > H.idx && l.idx < R.idx);
+        if (leftT.length === 0 || rightT.length === 0) continue;
+        const tL = leftT.reduce((a, b) => (a.price < b.price ? a : b));
+        const tR = rightT.reduce((a, b) => (a.price < b.price ? a : b));
+        const neckline = (tL.price + tR.price) / 2;
+        if (neckline >= H.price * 0.992) continue;
+
+        const pre = slice.slice(0, L.idx);
+        const preHigh = Math.max(...pre.map((c) => parseFloat(c.h)));
+        const preLow = Math.min(...pre.map((c) => parseFloat(c.l)));
+        const rise = ((L.price - preLow) / Math.max(preLow, 1e-12)) * 100;
+        const dump = ((preHigh - preLow) / Math.max(preHigh, 1e-12)) * 100;
+        if (rise < 0.7) continue;
+        if (preHigh > L.price * 1.008 && dump > rise) continue;
+
+        const height = H.price - neckline;
+        let status: DetectedPattern["status"] = "forming";
+        if (currentPrice < neckline * 0.997) status = "breakout_confirmed";
+        else if (currentPrice < neckline) status = "breakout_pending";
+        if (currentPrice < neckline * 0.96) continue;
+
+        const score =
+          (status === "forming" ? 30 : 10) +
+          height / Math.max(H.price, 1) * 1000 -
+          Math.abs(L.price - R.price) / midSh * 200;
+        if (score <= bestScore) continue;
+        bestScore = score;
+        best = {
+          name: "head_and_shoulders",
+          displayName: "Head and Shoulders",
+          status,
+          entryPrice: currentPrice,
+          stopLoss: H.price * 1.005,
+          takeProfit: neckline - height,
+          breakoutLevel: neckline,
+          currentPrice,
+          confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
+          sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, false),
+        };
+      }
+    }
+  }
+  return best;
 }
 
 export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPattern | null {
   if (candles.length < 80) return null;
-  const win = Math.min(200, candles.length);
-  const slice = candles.slice(-win);
-  const { highs, lows } = findPivotHighsLows(slice, 3);
+  const slice = candles.slice(-Math.min(220, candles.length));
+  const { highs, lows } = findPivotHighsLows(slice, 4);
   if (lows.length < 3) return null;
-  const L = lows[lows.length - 3];
-  const H = lows[lows.length - 2];
-  const R = lows[lows.length - 1];
-  if (!(L.idx < H.idx && H.idx < R.idx)) return null;
-  if (!(H.price < L.price && H.price < R.price)) return null;
-  const midSh = (L.price + R.price) / 2;
-  if (Math.abs(L.price - R.price) / midSh > 0.035) return null;
-  const between = slice.slice(L.idx, R.idx + 1);
-  const neckline = Math.max(...between.map((c) => parseFloat(c.h)));
-  if (neckline <= H.price * 1.005) return null;
-  const currentPrice = parseFloat(slice[slice.length - 1].c);
-  let status: DetectedPattern["status"] = "forming";
-  if (currentPrice > neckline * 1.003) status = "breakout_confirmed";
-  else if (currentPrice > neckline) status = "breakout_pending";
-  const height = neckline - H.price;
-  return {
-    name: "inverse_head_and_shoulders",
-    displayName: "Inverse Head and Shoulders",
-    status,
-    entryPrice: currentPrice,
-    stopLoss: H.price * 0.995,
-    takeProfit: neckline + height,
-    breakoutLevel: neckline,
-    currentPrice,
-    confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
-    sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, true),
-  };
+  const rangeLow = Math.min(...slice.map((c) => parseFloat(c.l)));
+  const evenPct = shoulderEvenPct(slice.length);
+  const headPct = headClearancePct(slice.length);
+  const currentPrice = parseFloat(slice[slice.length - 1]!.c);
+
+  let best: DetectedPattern | null = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < lows.length - 2; i++) {
+    for (let j = i + 1; j < lows.length - 1; j++) {
+      for (let k = j + 1; k < lows.length; k++) {
+        const L = lows[i]!;
+        const H = lows[j]!;
+        const R = lows[k]!;
+        if (!(L.idx < H.idx && H.idx < R.idx)) continue;
+        if (!(H.price < L.price && H.price < R.price)) continue;
+        if (H.price > L.price * (1 - headPct / 100)) continue;
+        if (H.price > R.price * (1 - headPct / 100)) continue;
+        const midSh = (L.price + R.price) / 2;
+        if ((Math.abs(L.price - R.price) / midSh) * 100 > evenPct) continue;
+        if (H.price > rangeLow * 1.004) continue;
+        if (L.idx < 16) continue;
+
+        const peaks = highs.filter((h) => h.idx > L.idx && h.idx < R.idx);
+        const leftP = peaks.filter((h) => h.idx > L.idx && h.idx < H.idx);
+        const rightP = peaks.filter((h) => h.idx > H.idx && h.idx < R.idx);
+        if (leftP.length === 0 || rightP.length === 0) continue;
+        const tL = leftP.reduce((a, b) => (a.price > b.price ? a : b));
+        const tR = rightP.reduce((a, b) => (a.price > b.price ? a : b));
+        const neckline = (tL.price + tR.price) / 2;
+        if (neckline <= H.price * 1.008) continue;
+
+        const pre = slice.slice(0, L.idx);
+        const preHigh = Math.max(...pre.map((c) => parseFloat(c.h)));
+        const preLow = Math.min(...pre.map((c) => parseFloat(c.l)));
+        const drop = ((preHigh - L.price) / Math.max(preHigh, 1e-12)) * 100;
+        const rally = ((preHigh - preLow) / Math.max(preLow, 1e-12)) * 100;
+        if (drop < 0.7) continue;
+        if (preLow < L.price * 0.992 && rally > drop) continue;
+
+        const height = neckline - H.price;
+        let status: DetectedPattern["status"] = "forming";
+        if (currentPrice > neckline * 1.003) status = "breakout_confirmed";
+        else if (currentPrice > neckline) status = "breakout_pending";
+        if (currentPrice > neckline * 1.04) continue;
+
+        const score =
+          (status === "forming" ? 30 : 10) +
+          height / Math.max(neckline, 1) * 1000 -
+          Math.abs(L.price - R.price) / midSh * 200;
+        if (score <= bestScore) continue;
+        bestScore = score;
+        best = {
+          name: "inverse_head_and_shoulders",
+          displayName: "Inverse Head and Shoulders",
+          status,
+          entryPrice: currentPrice,
+          stopLoss: H.price * 0.995,
+          takeProfit: neckline + height,
+          breakoutLevel: neckline,
+          currentPrice,
+          confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
+          sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, true),
+        };
+      }
+    }
+  }
+  return best;
 }

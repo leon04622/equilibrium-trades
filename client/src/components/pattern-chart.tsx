@@ -268,9 +268,10 @@ function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number 
   };
 }
 
-/** Match Signals page: forming vs developed (breakout_watch is shown as Developed). */
+/** Traders act on forming first; developed is already late. */
 function rankPatternStatus(status: EducationalPatternSignal["patternStatus"]): number {
-  if (status === "forming") return 0;
+  if (status === "forming") return 3;
+  if (status === "breakout_watch") return 2;
   return 1;
 }
 
@@ -332,10 +333,16 @@ function listSignalsForChart(
   if (!signals?.length) return [];
   const coinKey = normalizePatternCoinKey(coin);
   const intervalKey = interval.trim();
-  return signals.filter(
-    (signal) =>
-      normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
-  );
+  return signals
+    .filter(
+      (signal) =>
+        normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
+    )
+    .sort((a, b) => {
+      const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
+      if (statusDiff !== 0) return statusDiff;
+      return a.patternName.localeCompare(b.patternName);
+    });
 }
 
 function classicPatternRank(name: string): number {
@@ -1672,7 +1679,7 @@ function PatternChartComponent({
               </Badge>
             </div>
             {tfPatternSignals.length > 1 ? (
-              <div className="flex flex-wrap gap-1 mb-2 pointer-events-auto">
+              <div className="flex flex-wrap gap-1 mb-1.5 pointer-events-auto">
                 {tfPatternSignals.map((s) => {
                   const st = getPatternStatusPresentation(s.patternStatus);
                   const selected = s.id === activeSignal.id;
@@ -1694,12 +1701,21 @@ function PatternChartComponent({
                 })}
               </div>
             ) : null}
+            {tfPatternSignals.some((s) => s.patternStatus === "forming") ? (
+              <p className="text-[8px] text-amber-200/80 mb-2 leading-snug">
+                Forming is listed first — that is the window to plan the trade. Developed means the break already happened.
+              </p>
+            ) : null}
 
             {/* Tradeable badge */}
-              <div className={`rounded px-2 py-1 mb-2 ${activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
-              <p className={`text-[10px] font-semibold ${activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>
-                {activeSignal.tradeable
-                  ? "✓ Pattern visible — geometry-first scanner"
+              <div className={`rounded px-2 py-1 mb-2 ${activeSignal.patternStatus === "forming" ? "bg-amber-900/40 border border-amber-700/50" : activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
+              <p className={`text-[10px] font-semibold ${activeSignal.patternStatus === "forming" ? "text-amber-200" : activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>
+                {activeSignal.patternStatus === "forming"
+                  ? "Forming — mark trigger & invalidation, wait for the close"
+                  : activeSignal.patternStatus === "breakout_watch"
+                    ? "Testing the trigger — wait for a decisive close"
+                  : activeSignal.tradeable
+                  ? "Developed — context only, late to chase"
                   : "⚠ Context note — review SMMA copy on card"}
               </p>
             </div>

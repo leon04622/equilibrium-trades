@@ -53,13 +53,13 @@ export function PatternAiOutline({
   layoutTick?: number;
   chartReadyTick?: number;
 }) {
-  const [, bump] = useState(0);
+  const [paint, setPaint] = useState(0);
   const rafRef = useRef(0);
   const repaint = useCallback(() => {
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = 0;
-      bump((n) => n + 1);
+      setPaint((n) => n + 1);
     });
   }, []);
 
@@ -81,6 +81,13 @@ export function PatternAiOutline({
     const onRange = () => repaint();
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     chart.timeScale().subscribeVisibleTimeRangeChange(onRange);
+    const pane = paneRef.current;
+    const onDrag = (e: PointerEvent) => {
+      if (e.buttons === 0) return;
+      onRange();
+    };
+    pane?.addEventListener("wheel", onRange, { passive: true });
+    pane?.addEventListener("pointermove", onDrag);
     window.addEventListener("resize", onRange);
     const kick = window.setTimeout(onRange, 80);
     const kick2 = window.setTimeout(onRange, 400);
@@ -88,6 +95,8 @@ export function PatternAiOutline({
       window.clearTimeout(kick);
       window.clearTimeout(kick2);
       window.removeEventListener("resize", onRange);
+      pane?.removeEventListener("wheel", onRange);
+      pane?.removeEventListener("pointermove", onDrag);
       try {
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
         chart.timeScale().unsubscribeVisibleTimeRangeChange(onRange);
@@ -95,7 +104,7 @@ export function PatternAiOutline({
         /* disposed */
       }
     };
-  }, [chartRef, sketch, repaint, chartReadyTick]);
+  }, [chartRef, paneRef, sketch, repaint, chartReadyTick]);
 
   useEffect(() => {
     repaint();
@@ -104,6 +113,7 @@ export function PatternAiOutline({
   const svg = useMemo(() => {
     void layoutTick;
     void chartReadyTick;
+    void paint;
     const chart = chartRef.current;
     const series = seriesRef.current;
     if (!chart || !series || !sketch) return null;
@@ -172,7 +182,7 @@ export function PatternAiOutline({
     }
 
     return nodes.length > 0 ? nodes : null;
-  }, [sketch, bias, chartRef, seriesRef, layoutTick, chartReadyTick]);
+  }, [sketch, bias, chartRef, seriesRef, layoutTick, chartReadyTick, paint]);
 
   if (!sketch) return null;
 

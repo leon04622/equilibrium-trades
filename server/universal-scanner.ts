@@ -193,11 +193,7 @@ function buildDynamicEducation(
 
   const bearFlagExtra =
     displayName.includes("Bear") && displayName.includes("Flag")
-      ? hz === "scalp"
-        ? " 1m–5m bear flags often imply fast mean-reversion risk into support."
-        : hz === "macro"
-          ? " 4h–1d bear flags more often participate in larger bear trends."
-          : ""
+      ? " Lifer-style bear flag: a sharp dump (pole) then a tight upward/sideways parallelogram (the flag). Do not short the bounce inside the channel — wait for a close below the lower flag line. Invalidation is a close back above the upper flag line. Pole height projected down from the breakdown is the measured target."
       : "";
 
   const bullFlagExtra =
@@ -229,10 +225,10 @@ function buildDynamicEducation(
   const watch =
     `${marketBiasLabel} ${flagRisk} ` +
     (patternStatus === "forming"
-      ? "Pattern still forming — wait for boundary respect and a decisive close beyond the trigger."
+      ? "FORMING — this is the window traders usually plan the trade: mark the trigger and invalidation, then wait for a close through the boundary."
       : patternStatus === "breakout_watch"
-        ? "Structure mature — prioritize a breakout that expands range with rising volume."
-        : "Developed — monitor failed breaks; invalidation is a return deep inside the pattern.");
+        ? "Breakout watch — price is testing the trigger. A decisive close through it is the entry; a rejection puts you back to forming."
+        : "Developed — the break already happened. Late to initiate; use it for context or a failed-break fade, not a fresh chase.");
 
   return { educationalNote: base.trim(), whatToWatch: watch.trim() };
 }

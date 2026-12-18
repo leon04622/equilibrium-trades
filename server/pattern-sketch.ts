@@ -158,8 +158,8 @@ function fractalPivots(candles: HyperliquidCandle[], lookback = 2) {
 }
 
 /**
- * Library bear/bull flag: impulse pole, then a *parallel* consolidation channel
- * (bear = down pole + upward channel; bull = up pole + downward channel).
+ * Crypto Lifer / textbook flag: steep pole, then a short *parallelogram* channel
+ * attached to the pole end (bear = slight upward bounce; bull = slight downward pullback).
  */
 export function sketchFlagChannel(
   pole: HyperliquidCandle[],
@@ -179,22 +179,31 @@ export function sketchFlagChannel(
     b: { time: tAt(pole, end.idx), price: end.price },
   };
 
-  const { highs, lows } = fractalPivots(flag, flag.length >= 12 ? 2 : 1);
-  const hA = highs[0] ?? { idx: 0, price: parseFloat(flag[0]!.h) };
-  const hB = highs[highs.length - 1] ?? { idx: flag.length - 1, price: parseFloat(flag[flag.length - 1]!.h) };
-  const lA = lows[0] ?? { idx: 0, price: parseFloat(flag[0]!.l) };
+  const t0 = tAt(flag, 0);
+  const t1 = tAt(flag, flag.length - 1) + barStep(flag) * 2;
+  const dt = Math.max(1, t1 - t0);
+  const firstMid = (parseFloat(flag[0]!.h) + parseFloat(flag[0]!.l)) / 2;
+  const lastMid =
+    (parseFloat(flag[flag.length - 1]!.h) + parseFloat(flag[flag.length - 1]!.l)) / 2;
+  let slope = (lastMid - firstMid) / dt;
+  const head = Math.max(...flag.slice(0, 3).map((c) => parseFloat(c.h)));
+  const foot = Math.min(...flag.slice(0, 3).map((c) => parseFloat(c.l)));
+  const height = Math.max(head - foot, Math.abs(end.price) * 0.0015);
+  const maxSlope = (height * 0.55) / dt;
+  if (slope > maxSlope) slope = maxSlope;
+  if (slope < -maxSlope) slope = -maxSlope;
+  if (!bullish && slope < 0) slope = Math.abs(slope) * 0.35;
+  if (bullish && slope > 0) slope = -Math.abs(slope) * 0.35;
 
-  const t0 = tAt(flag, Math.min(hA.idx, lA.idx));
-  const t1 = tAt(flag, flag.length - 1) + barStep(flag) * 5;
-  const dt = tAt(flag, hB.idx) - tAt(flag, hA.idx);
-  const slope = dt !== 0 ? (hB.price - hA.price) / dt : 0;
+  const lower0 = foot;
+  const upper0 = foot + height;
   const upper: PatternSketchLine = {
-    a: { time: t0, price: hA.price + slope * (t0 - tAt(flag, hA.idx)) },
-    b: { time: t1, price: hA.price + slope * (t1 - tAt(flag, hA.idx)) },
+    a: { time: t0, price: upper0 },
+    b: { time: t1, price: upper0 + slope * dt },
   };
   const lower: PatternSketchLine = {
-    a: { time: t0, price: lA.price + slope * (t0 - tAt(flag, lA.idx)) },
-    b: { time: t1, price: lA.price + slope * (t1 - tAt(flag, lA.idx)) },
+    a: { time: t0, price: lower0 },
+    b: { time: t1, price: lower0 + slope * dt },
   };
 
   return {
@@ -203,8 +212,6 @@ export function sketchFlagChannel(
     anchors: [
       { time: tAt(pole, start.idx), price: start.price },
       { time: tAt(pole, end.idx), price: end.price },
-      { time: tAt(flag, hA.idx), price: hA.price },
-      { time: tAt(flag, lA.idx), price: lA.price },
     ],
     label: bullish ? "Bull flag" : "Bear flag",
   };
