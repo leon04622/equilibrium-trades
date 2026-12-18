@@ -16,7 +16,7 @@ import pLimit from "p-limit";
 import { HyperliquidCandle } from "./hyperliquid";
 import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 import type { PatternSketch } from "@shared/pattern-sketch";
-import { sketchConvergingChannels, sketchDouble, sketchFlagChannel } from "./pattern-sketch";
+import { sketchDouble, sketchFlagChannel, sketchTriangle, sketchWedge } from "./pattern-sketch";
 
 const DEFAULT_SCAN_TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -534,7 +534,16 @@ function detectTrianglePatternInWindow(
     breakoutLevel,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 60 : 48,
-    sketch: sketchConvergingChannels(recentCandles, recentHighs, recentLows),
+    sketch: sketchTriangle(
+      recentCandles,
+      recentHighs,
+      recentLows,
+      patternName === "ascending_triangle"
+        ? "ascending"
+        : patternName === "descending_triangle"
+          ? "descending"
+          : "symmetrical",
+    ),
   };
 }
 
@@ -627,7 +636,7 @@ function detectDoublePatternInWindow(
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchDouble(recentCandles, h1, h2, neckline),
+          sketch: sketchDouble(recentCandles, h1, h2, neckline, true),
         };
       }
     }
@@ -686,7 +695,7 @@ function detectDoublePatternInWindow(
           breakoutLevel: neckline,
           currentPrice,
           confidence: status === "breakout_confirmed" ? 75 : status === "breakout_pending" ? 62 : 48,
-          sketch: sketchDouble(recentCandles, l1, l2, neckline),
+          sketch: sketchDouble(recentCandles, l1, l2, neckline, false),
         };
       }
     }
@@ -780,7 +789,7 @@ function detectWedgePatternInWindow(
       breakoutLevel: support,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
-      sketch: sketchConvergingChannels(recentCandles, recentHighs, recentLows),
+      sketch: sketchWedge(recentCandles, recentHighs, recentLows, "rising"),
     };
   }
 
@@ -819,7 +828,7 @@ function detectWedgePatternInWindow(
       breakoutLevel: resistance,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
-      sketch: sketchConvergingChannels(recentCandles, recentHighs, recentLows),
+      sketch: sketchWedge(recentCandles, recentHighs, recentLows, "falling"),
     };
   }
 

@@ -7,4 +7,7 @@ export type PatternSketchLine = { a: PatternSketchPoint; b: PatternSketchPoint }
 export type PatternSketch = {
   lines: PatternSketchLine[];
   fill?: PatternSketchPoint[];
+  /** Pivot dots (pattern touches). */
+  anchors?: PatternSketchPoint[];
+  label?: string;
 };

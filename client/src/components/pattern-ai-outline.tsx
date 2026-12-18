@@ -137,12 +137,39 @@ export function PatternAiOutline({
           x2={b.x}
           y2={b.y}
           stroke={stroke}
-          strokeWidth={2}
-          strokeDasharray="8 5"
+          strokeWidth={1.8}
+          strokeDasharray="7 5"
           strokeLinecap="round"
         />,
       );
     });
+
+    (sketch.anchors ?? []).forEach((pt, i) => {
+      const p = toPx(chart, series, pt);
+      if (!p) return;
+      nodes.push(
+        <circle key={`anc-${i}`} cx={p.x} cy={p.y} r={3.5} fill="none" stroke={stroke} strokeWidth={1.4} />,
+      );
+    });
+
+    if (sketch.label) {
+      const first = sketch.lines[0] ? toPx(chart, series, sketch.lines[0].a) : null;
+      if (first) {
+        nodes.push(
+          <text
+            key="lbl"
+            x={first.x + 6}
+            y={first.y - 8}
+            fill={stroke}
+            fontSize={10}
+            fontFamily="ui-sans-serif, system-ui"
+            opacity={0.95}
+          >
+            {sketch.label}
+          </text>,
+        );
+      }
+    }
 
     return nodes.length > 0 ? nodes : null;
   }, [sketch, bias, chartRef, seriesRef, layoutTick, chartReadyTick]);
