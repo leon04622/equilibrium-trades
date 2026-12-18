@@ -79,38 +79,9 @@ export function buildPatternOutlineFromCandles(
   const l1 = lows[lows.length - 1]!;
   const tEnd = tAt(slice[slice.length - 1]!) + barStep(slice) * 6;
 
-  if (name.includes("double top")) {
-    const p1 = highs[highs.length - 2]!;
-    const p2 = highs[highs.length - 1]!;
-    const between = slice.slice(p1.idx, p2.idx + 1);
-    const neck = Math.min(...between.map((c) => num(c.l)));
-    const twin = (p1.price + p2.price) / 2;
-    const t0 = tAt(slice[p1.idx]!);
-    return {
-      lines: [horizontal(t0, tEnd, twin), horizontal(t0, tEnd, neck)],
-      anchors: [
-        { time: tAt(slice[p1.idx]!), price: p1.price },
-        { time: tAt(slice[p2.idx]!), price: p2.price },
-      ],
-      label: "Double top",
-    };
-  }
-  if (name.includes("double bottom")) {
-    const p1 = lows[lows.length - 2]!;
-    const p2 = lows[lows.length - 1]!;
-    const between = slice.slice(p1.idx, p2.idx + 1);
-    const neck = Math.max(...between.map((c) => num(c.h)));
-    const twin = (p1.price + p2.price) / 2;
-    const t0 = tAt(slice[p1.idx]!);
-    return {
-      lines: [horizontal(t0, tEnd, twin), horizontal(t0, tEnd, neck)],
-      anchors: [
-        { time: tAt(slice[p1.idx]!), price: p1.price },
-        { time: tAt(slice[p2.idx]!), price: p2.price },
-      ],
-      label: "Double bottom",
-    };
-  }
+  // Double top/bottom must come from the detector (even closes + prior trend).
+  // Do not invent a box from the last two swings — that is what painted false 5m "double tops".
+  if (name.includes("double top") || name.includes("double bottom")) return null;
 
   if (name.includes("ascending triangle")) {
     const res = Math.max(h0.price, h1.price);

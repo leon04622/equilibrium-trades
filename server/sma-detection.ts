@@ -553,7 +553,23 @@ function detectTrianglePattern(candles: HyperliquidCandle[], isBullish: boolean,
   );
 }
 
-// Detect Double Top/Bottom patterns — strict, real-TA criteria
+/**
+ * Textbook double top / bottom (Investopedia, StockCharts ChartSchool):
+ * - Reversal of a prior trend (uptrend into a top, downtrend into a bottom)
+ * - Two peaks/troughs at nearly the same price — highs AND closes
+ * - Second top must not make a clear new high (failed test of the first peak)
+ * - The two touches are the high (or low) of the structure, not a bounce mid-range
+ */
+function doublePeakEvenPct(timeframe: string): number {
+  if (timeframe === "1m" || timeframe === "3m" || timeframe === "5m") return 0.28;
+  if (timeframe === "15m" || timeframe === "30m") return 0.38;
+  return 0.5;
+}
+
+function barClose(c: HyperliquidCandle): number {
+  return parseFloat(c.c);
+}
+
 function detectDoublePatternInWindow(
   recentCandles: HyperliquidCandle[],
   isBullish: boolean,
@@ -562,65 +578,64 @@ function detectDoublePatternInWindow(
   if (recentCandles.length < 80) return null;
 
   const thresholds = getThresholds(timeframe);
-
-  // Use lookback=6 for higher timeframes (fewer, more meaningful swings)
   const swingLookback = ["1h", "4h", "1d"].includes(timeframe) ? 7 : 5;
   const { highs, lows } = findSwingPoints(recentCandles, swingLookback);
-  const peakTolerancePct =
-    timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 0.75 : 0.6;
+  const evenPct = doublePeakEvenPct(timeframe);
   const minValleyDepthPct =
-    timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 1.0 : 1.25;
-
+    timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 0.85 : 1.15;
   const currentPrice = parseFloat(recentCandles[recentCandles.length - 1].c);
+  const rangeHigh = Math.max(...recentCandles.map((c) => parseFloat(c.h)));
+  const rangeLow = Math.min(...recentCandles.map((c) => parseFloat(c.l)));
 
-  // ─── DOUBLE TOP (bearish reversal) ───────────────────────────────────────────
   if (!isBullish && highs.length >= 2) {
-    // Find the two highest swing highs (not just the last two) that are separated in time
     const sortedByPrice = [...highs].sort((a, b) => b.price - a.price);
 
-    // Try pairs of the top swing highs (by price) until a valid double top is found
-    for (let i = 0; i < Math.min(sortedByPrice.length, 5); i++) {
-      for (let j = i + 1; j < Math.min(sortedByPrice.length, 6); j++) {
+    for (let i = 0; i < Math.min(sortedByPrice.length, 4); i++) {
+      for (let j = i + 1; j < Math.min(sortedByPrice.length, 5); j++) {
         const h1 = sortedByPrice[i].idx < sortedByPrice[j].idx ? sortedByPrice[i] : sortedByPrice[j];
         const h2 = sortedByPrice[i].idx < sortedByPrice[j].idx ? sortedByPrice[j] : sortedByPrice[i];
 
         const avgHigh = (h1.price + h2.price) / 2;
-        const priceDiffPct = (Math.abs(h1.price - h2.price) / avgHigh) * 100;
+        const wickDiffPct = (Math.abs(h1.price - h2.price) / avgHigh) * 100;
+        const c1 = barClose(recentCandles[h1.idx]!);
+        const c2 = barClose(recentCandles[h2.idx]!);
+        const closeDiffPct = (Math.abs(c1 - c2) / Math.max((c1 + c2) / 2, 1e-12)) * 100;
         const candlesBetween = h2.idx - h1.idx;
 
-        // Strict criteria:
-        // 1. Two peaks within a tight tolerance of each other
-        // 2. At least 8 candles apart so they're truly separate tops
-        // 3. At most 60 candles apart so they're in the same price structure
-        if (priceDiffPct > peakTolerancePct) continue;
-        if (candlesBetween < 8 || candlesBetween > 60) continue;
+        if (wickDiffPct > evenPct) continue;
+        if (closeDiffPct > evenPct * 1.35) continue;
+        // Second peak must test the first, not print a clear higher high.
+        if (h2.price > h1.price * (1 + evenPct / 100)) continue;
+        if (candlesBetween < 10 || candlesBetween > 70) continue;
 
-        // Find the neckline: lowest low BETWEEN the two tops
-        const lowsBetween = lows.filter(l => l.idx > h1.idx && l.idx < h2.idx);
+        // Peaks must be the actual highs of this structure — reject mid-range bounces.
+        if (Math.max(h1.price, h2.price) < rangeHigh * 0.996) continue;
+
+        const lowsBetween = lows.filter((l) => l.idx > h1.idx && l.idx < h2.idx);
         if (lowsBetween.length === 0) continue;
-
-        const neckline = Math.min(...lowsBetween.map(l => l.price));
+        const neckline = Math.min(...lowsBetween.map((l) => l.price));
         const patternHeight = avgHigh - neckline;
-
-        // 4. Valley must be materially below the tops — otherwise it's just noise
         const valleyDepthPct = (patternHeight / avgHigh) * 100;
         if (valleyDepthPct < minValleyDepthPct) continue;
-
-        // 5. Pattern height must meet the timeframe's minimum move threshold
         if ((patternHeight / avgHigh) * 100 < thresholds.minMovePercent) continue;
 
-        // 6. Current price must be within the pattern range (not far away)
-        // Price should be at or below the neckline, or between neckline and tops
-        if (currentPrice > avgHigh * 1.01) continue; // Price already broke above — not a double top
-        if (currentPrice < neckline * 0.95) continue; // Price already ran too far down — old pattern
+        // Prior uptrend into the first peak (not a bounce after a larger dump).
+        if (h1.idx < 18) continue;
+        const pre = recentCandles.slice(0, h1.idx);
+        const preHigh = Math.max(...pre.map((c) => parseFloat(c.h)));
+        const preLow = Math.min(...pre.map((c) => parseFloat(c.l)));
+        const riseIntoPeak = ((h1.price - preLow) / Math.max(preLow, 1e-12)) * 100;
+        const dumpIntoWindow = ((preHigh - preLow) / Math.max(preHigh, 1e-12)) * 100;
+        if (riseIntoPeak < Math.max(thresholds.minMovePercent * 2.2, 0.7)) continue;
+        if (preHigh > h1.price * 1.006 && dumpIntoWindow > riseIntoPeak) continue;
+
+        if (currentPrice > avgHigh * 1.008) continue;
+        if (currentPrice < neckline * 0.97) continue;
 
         let status: DetectedPattern["status"] = "forming";
         const breakoutPercent = ((neckline - currentPrice) / neckline) * 100;
-        if (breakoutPercent > thresholds.minBreakoutPercent) {
-          status = "breakout_confirmed";
-        } else if (currentPrice < neckline) {
-          status = "breakout_pending";
-        }
+        if (breakoutPercent > thresholds.minBreakoutPercent) status = "breakout_confirmed";
+        else if (currentPrice < neckline) status = "breakout_pending";
 
         const entryPrice = status === "breakout_confirmed" ? currentPrice : neckline;
         let takeProfit = neckline - patternHeight;
@@ -642,44 +657,50 @@ function detectDoublePatternInWindow(
     }
   }
 
-  // ─── DOUBLE BOTTOM (bullish reversal) ────────────────────────────────────────
   if (isBullish && lows.length >= 2) {
-    const sortedByPrice = [...lows].sort((a, b) => a.price - b.price); // lowest first
+    const sortedByPrice = [...lows].sort((a, b) => a.price - b.price);
 
-    for (let i = 0; i < Math.min(sortedByPrice.length, 5); i++) {
-      for (let j = i + 1; j < Math.min(sortedByPrice.length, 6); j++) {
+    for (let i = 0; i < Math.min(sortedByPrice.length, 4); i++) {
+      for (let j = i + 1; j < Math.min(sortedByPrice.length, 5); j++) {
         const l1 = sortedByPrice[i].idx < sortedByPrice[j].idx ? sortedByPrice[i] : sortedByPrice[j];
         const l2 = sortedByPrice[i].idx < sortedByPrice[j].idx ? sortedByPrice[j] : sortedByPrice[i];
 
         const avgLow = (l1.price + l2.price) / 2;
-        const priceDiffPct = (Math.abs(l1.price - l2.price) / avgLow) * 100;
+        const wickDiffPct = (Math.abs(l1.price - l2.price) / avgLow) * 100;
+        const c1 = barClose(recentCandles[l1.idx]!);
+        const c2 = barClose(recentCandles[l2.idx]!);
+        const closeDiffPct = (Math.abs(c1 - c2) / Math.max((c1 + c2) / 2, 1e-12)) * 100;
         const candlesBetween = l2.idx - l1.idx;
 
-        if (priceDiffPct > peakTolerancePct) continue;
-        if (candlesBetween < 8 || candlesBetween > 60) continue;
+        if (wickDiffPct > evenPct) continue;
+        if (closeDiffPct > evenPct * 1.35) continue;
+        if (l2.price < l1.price * (1 - evenPct / 100)) continue;
+        if (candlesBetween < 10 || candlesBetween > 70) continue;
+        if (Math.min(l1.price, l2.price) > rangeLow * 1.004) continue;
 
-        const highsBetween = highs.filter(h => h.idx > l1.idx && h.idx < l2.idx);
+        const highsBetween = highs.filter((h) => h.idx > l1.idx && h.idx < l2.idx);
         if (highsBetween.length === 0) continue;
-
-        const neckline = Math.max(...highsBetween.map(h => h.price));
+        const neckline = Math.max(...highsBetween.map((h) => h.price));
         const patternHeight = neckline - avgLow;
-
-        const valleyHeightPct = (patternHeight / avgLow) * 100;
-        if (valleyHeightPct < minValleyDepthPct) continue;
-
+        if ((patternHeight / avgLow) * 100 < minValleyDepthPct) continue;
         if ((patternHeight / avgLow) * 100 < thresholds.minMovePercent) continue;
 
-        // Price must still be within pattern range
-        if (currentPrice < avgLow * 0.99) continue; // Already broke below — not a double bottom
-        if (currentPrice > neckline * 1.05) continue; // Already ran too far up — old pattern
+        if (l1.idx < 18) continue;
+        const pre = recentCandles.slice(0, l1.idx);
+        const preHigh = Math.max(...pre.map((c) => parseFloat(c.h)));
+        const preLow = Math.min(...pre.map((c) => parseFloat(c.l)));
+        const dropIntoTrough = ((preHigh - l1.price) / Math.max(preHigh, 1e-12)) * 100;
+        const rallyIntoWindow = ((preHigh - preLow) / Math.max(preLow, 1e-12)) * 100;
+        if (dropIntoTrough < Math.max(thresholds.minMovePercent * 2.2, 0.7)) continue;
+        if (preLow < l1.price * 0.994 && rallyIntoWindow > dropIntoTrough) continue;
+
+        if (currentPrice < avgLow * 0.992) continue;
+        if (currentPrice > neckline * 1.03) continue;
 
         let status: DetectedPattern["status"] = "forming";
         const breakoutPercent = ((currentPrice - neckline) / neckline) * 100;
-        if (breakoutPercent > thresholds.minBreakoutPercent) {
-          status = "breakout_confirmed";
-        } else if (currentPrice > neckline) {
-          status = "breakout_pending";
-        }
+        if (breakoutPercent > thresholds.minBreakoutPercent) status = "breakout_confirmed";
+        else if (currentPrice > neckline) status = "breakout_pending";
 
         const entryPrice = status === "breakout_confirmed" ? currentPrice : neckline;
         let takeProfit = neckline + patternHeight;
@@ -705,9 +726,10 @@ function detectDoublePatternInWindow(
 }
 
 function detectDoublePattern(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
-  return scanPatternWindows(candles, [80, 96, 112, 128], 48, 4, (window) =>
-    detectDoublePatternInWindow(window, isBullish, timeframe),
-  );
+  if (candles.length < 80) return [];
+  const win = candles.slice(-Math.min(220, candles.length));
+  const p = detectDoublePatternInWindow(win, isBullish, timeframe);
+  return p ? [p] : [];
 }
 
 // Detect Wedge patterns (Rising/Falling)
@@ -730,6 +752,23 @@ function detectWedgePatternInWindow(
   const recentHighs = highs.slice(-3);
   const recentLows  = lows.slice(-3);
 
+  // StockCharts rising wedge: successive higher highs and higher lows (falling: lower highs/lows).
+  if (mode === "rising") {
+    for (let i = 1; i < recentHighs.length; i++) {
+      if (recentHighs[i]!.price <= recentHighs[i - 1]!.price) return null;
+    }
+    for (let i = 1; i < recentLows.length; i++) {
+      if (recentLows[i]!.price <= recentLows[i - 1]!.price) return null;
+    }
+  } else {
+    for (let i = 1; i < recentHighs.length; i++) {
+      if (recentHighs[i]!.price >= recentHighs[i - 1]!.price) return null;
+    }
+    for (let i = 1; i < recentLows.length; i++) {
+      if (recentLows[i]!.price >= recentLows[i - 1]!.price) return null;
+    }
+  }
+
   const highIdxSpan = (recentHighs[recentHighs.length - 1].idx - recentHighs[0].idx) || 1;
   const lowIdxSpan  = (recentLows[recentLows.length - 1].idx  - recentLows[0].idx)  || 1;
 
@@ -750,6 +789,7 @@ function detectWedgePatternInWindow(
   if (resistance <= support) return null;
   const rangePct = (range / avgPrice) * 100;
   if (rangePct < 0.3) return null; // Wedge too flat to be meaningful
+  if (highIdxSpan < 16 && lowIdxSpan < 16) return null;
 
   // BTC / majors often compress with shallower trendlines than alts on short windows.
   const minSlopeMag = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 0.005 : 0.0065;
