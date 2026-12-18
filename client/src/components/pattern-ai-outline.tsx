@@ -64,11 +64,12 @@ export function PatternAiOutline({
   }, []);
 
   const sketch = useMemo(() => {
-    const local =
-      patternName && candles && candles.length >= 20
+    const server = serverSketch && serverSketch.lines.length >= 2 ? serverSketch : null;
+    const raw =
+      server ??
+      (patternName && candles && candles.length >= 30
         ? buildPatternOutlineFromCandles(candles, patternName)
-        : null;
-    const raw = serverSketch && serverSketch.lines.length > 0 ? serverSketch : local;
+        : null);
     if (!raw) return null;
     if (candles && candles.length > 0) return snapSketchToCandleTimes(raw, candles);
     return raw;

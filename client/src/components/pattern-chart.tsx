@@ -338,6 +338,15 @@ function listSignalsForChart(
   );
 }
 
+function classicPatternRank(name: string): number {
+  const n = name.toLowerCase();
+  if (n.includes("apex")) return 0;
+  if (n.includes("triangle") || n.includes("wedge")) return 5;
+  if (n.includes("head") || n.includes("double")) return 4;
+  if (n.includes("flag") || n.includes("pennant")) return 2;
+  return 1;
+}
+
 function selectBestSignal(
   signals: EducationalPatternSignal[] | undefined,
   coin: string,
@@ -349,6 +358,8 @@ function selectBestSignal(
   return [...matches].sort((a, b) => {
     const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
     if (statusDiff !== 0) return statusDiff;
+    const classicDiff = classicPatternRank(b.patternName) - classicPatternRank(a.patternName);
+    if (classicDiff !== 0) return classicDiff;
     return a.patternName.localeCompare(b.patternName);
   })[0] ?? null;
 }
