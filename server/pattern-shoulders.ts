@@ -1,5 +1,6 @@
 import type { HyperliquidCandle } from "./hyperliquid";
 import type { DetectedPattern } from "./sma-detection";
+import { sketchHeadAndShoulders } from "./pattern-sketch";
 
 /** Pivot highs / lows (fractal) — H&S and market-bias copy. */
 export function findPivotHighsLows(
@@ -55,6 +56,7 @@ export function detectHeadAndShoulders(candles: HyperliquidCandle[]): DetectedPa
     breakoutLevel: neckline,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
+    sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, false),
   };
 }
 
@@ -89,5 +91,6 @@ export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[]): Det
     breakoutLevel: neckline,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 76 : status === "breakout_pending" ? 62 : 48,
+    sketch: sketchHeadAndShoulders(slice, L, H, R, neckline, true),
   };
 }

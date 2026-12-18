@@ -1,5 +1,6 @@
 import type { HyperliquidCandle } from "./hyperliquid";
 import type { DetectedPattern } from "./sma-detection";
+import { sketchFlagChannel } from "./pattern-sketch";
 
 function vol(c: HyperliquidCandle): number {
   const v = parseFloat(c.v || "0");
@@ -90,6 +91,7 @@ export function detectStrictFlagWithVolume(
         breakoutLevel: isBullish ? flagUpper : flagLower,
         currentPrice,
         confidence,
+        sketch: sketchFlagChannel(pole, flag, isBullish),
       };
       return { pattern, volumeOk };
     }

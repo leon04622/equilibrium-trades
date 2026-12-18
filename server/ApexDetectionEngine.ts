@@ -8,6 +8,7 @@ import {
   getThresholds,
   type DetectedPattern,
 } from "./sma-detection";
+import { sketchFlagChannel } from "./pattern-sketch";
 
 const POLE_LEN = 15;
 const MIN_FLAG = 5;
@@ -180,6 +181,7 @@ function buildBullFlag(
     breakoutLevel: flagHi,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 86 : status === "breakout_pending" ? 72 : 48,
+    sketch: sketchFlagChannel(pole, flag, true),
   };
 }
 
@@ -216,6 +218,7 @@ function buildBearFlag(
     breakoutLevel: flagLo,
     currentPrice,
     confidence: status === "breakout_confirmed" ? 86 : status === "breakout_pending" ? 72 : 48,
+    sketch: sketchFlagChannel(pole, flag, false),
   };
 }
 

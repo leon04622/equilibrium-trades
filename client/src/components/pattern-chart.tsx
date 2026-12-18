@@ -27,6 +27,8 @@ import {
   ChartDrawingInteractionLayer,
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
+import { PatternAiOutline } from "@/components/pattern-ai-outline";
+import type { PatternSketch } from "@shared/pattern-sketch";
 import { cn } from "@/lib/utils";
 import { ApexSovereign } from "@/components/apex-sovereign";
 import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
@@ -64,6 +66,7 @@ interface EducationalPatternSignal {
   volumeConfirmed?: boolean;
   marketBiasLabel?: string;
   apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
+  sketch?: PatternSketch;
 }
 
 interface PatternChartProps {
@@ -265,16 +268,10 @@ function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number 
   };
 }
 
+/** Match Signals page: forming vs developed (breakout_watch is shown as Developed). */
 function rankPatternStatus(status: EducationalPatternSignal["patternStatus"]): number {
-  if (status === "developed") return 3;
-  if (status === "breakout_watch") return 2;
+  if (status === "forming") return 0;
   return 1;
-}
-
-function rankApexTier(tier?: EducationalPatternSignal["apexTier"]): number {
-  if (tier === "high_probability_trend_aligned") return 2;
-  if (tier === "standard") return 1;
-  return 0;
 }
 
 function getPatternStatusPresentation(status: EducationalPatternSignal["patternStatus"]): {
@@ -282,12 +279,9 @@ function getPatternStatusPresentation(status: EducationalPatternSignal["patternS
   className: string;
 } {
   if (status === "forming") {
-    return { label: "FORMING", className: "bg-blue-800" };
+    return { label: "Forming", className: "bg-amber-500/80 text-white" };
   }
-  if (status === "breakout_watch") {
-    return { label: "WATCH", className: "bg-amber-800 text-amber-100" };
-  }
-  return { label: "DEVELOPED", className: "bg-emerald-800" };
+  return { label: "Developed", className: "bg-blue-500/80 text-white" };
 }
 
 function buildLiveSmmaReason(
@@ -330,37 +324,31 @@ function patternScanAuthHeaders(wallet: string | null | undefined): HeadersInit 
   return { "x-wallet-address": w, Authorization: `Bearer ${w}` };
 }
 
+function listSignalsForChart(
+  signals: EducationalPatternSignal[] | undefined,
+  coin: string,
+  interval: string,
+): EducationalPatternSignal[] {
+  if (!signals?.length) return [];
+  const coinKey = normalizePatternCoinKey(coin);
+  const intervalKey = interval.trim();
+  return signals.filter(
+    (signal) =>
+      normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
+  );
+}
+
 function selectBestSignal(
   signals: EducationalPatternSignal[] | undefined,
   coin: string,
   interval: string,
 ): EducationalPatternSignal | null {
-  if (!signals?.length) return null;
-
-  const coinKey = normalizePatternCoinKey(coin);
-  const intervalKey = interval.trim();
-  const matches = signals.filter(
-    (signal) =>
-      normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
-  );
+  const matches = listSignalsForChart(signals, coin, interval);
   if (matches.length === 0) return null;
 
   return [...matches].sort((a, b) => {
     const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
     if (statusDiff !== 0) return statusDiff;
-
-    const apexDiff = rankApexTier(b.apexTier) - rankApexTier(a.apexTier);
-    if (apexDiff !== 0) return apexDiff;
-
-    const volumeDiff = Number(Boolean(b.volumeConfirmed)) - Number(Boolean(a.volumeConfirmed));
-    if (volumeDiff !== 0) return volumeDiff;
-
-    const trendDiff = Number(Boolean(a.counterTrend)) - Number(Boolean(b.counterTrend));
-    if (trendDiff !== 0) return trendDiff;
-
-    const detectedAtDiff = new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime();
-    if (detectedAtDiff !== 0) return detectedAtDiff;
-
     return a.patternName.localeCompare(b.patternName);
   })[0] ?? null;
 }
@@ -726,12 +714,21 @@ function PatternChartComponent({
     };
   }, [usdtStrategyLive, usdtCandles, parsePrice]);
 
-  // Show ALL detected patterns — do NOT gate by MA direction here.
-  // Server sets tradeable for geometric setups; card copy explains SMMA as context only.
+  const tfPatternSignals = useMemo(
+    () => listSignalsForChart(signals, coin, interval),
+    [signals, coin, interval],
+  );
+
+  // Same coin+TF list as Signals. Keep a selected card; default to the primary Developed/Forming match.
   useEffect(() => {
-    const currentSignal = selectBestSignal(signals, coin, interval);
-    setActiveSignal(currentSignal ?? null);
-  }, [signals, coin, interval]);
+    const preferred = selectBestSignal(signals, coin, interval);
+    setActiveSignal((prev) => {
+      if (prev && tfPatternSignals.some((s) => s.id === prev.id)) {
+        return tfPatternSignals.find((s) => s.id === prev.id) ?? preferred ?? null;
+      }
+      return preferred ?? null;
+    });
+  }, [signals, coin, interval, tfPatternSignals]);
 
   const liveChartPrice = useMemo(() => {
     if (displayCandles.length > 0) {
@@ -1461,6 +1458,17 @@ function PatternChartComponent({
                   liqRenderedExternally
                 />
                 <ChartDrawingCanvas />
+                <PatternAiOutline
+                  sketch={activeSignal?.sketch}
+                  patternName={activeSignal?.patternName}
+                  candles={displayCandles}
+                  bias={activeSignal?.bias ?? "neutral"}
+                  chartRef={mainChartRef}
+                  seriesRef={candleSeriesRef}
+                  paneRef={mainContainerRef}
+                  layoutTick={chartLayoutTick}
+                  chartReadyTick={chartVersion}
+                />
                 <ChartDrawingInteractionLayer />
                 <ChartCandleCountdown
                   interval={interval}
@@ -1524,6 +1532,17 @@ function PatternChartComponent({
               tpslRenderedExternally
               entryRenderedExternally
               liqRenderedExternally
+            />
+            <PatternAiOutline
+              sketch={activeSignal?.sketch}
+              patternName={activeSignal?.patternName}
+              candles={displayCandles}
+              bias={activeSignal?.bias ?? "neutral"}
+              chartRef={mainChartRef}
+              seriesRef={candleSeriesRef}
+              paneRef={mainContainerRef}
+              layoutTick={chartLayoutTick}
+              chartReadyTick={chartVersion}
             />
             <ChartCandleCountdown
               interval={interval}
@@ -1641,6 +1660,29 @@ function PatternChartComponent({
                 {activeSignal.timeframe}
               </Badge>
             </div>
+            {tfPatternSignals.length > 1 ? (
+              <div className="flex flex-wrap gap-1 mb-2 pointer-events-auto">
+                {tfPatternSignals.map((s) => {
+                  const st = getPatternStatusPresentation(s.patternStatus);
+                  const selected = s.id === activeSignal.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={cn(
+                        "text-[8px] leading-none px-1.5 py-0.5 rounded border",
+                        selected
+                          ? "border-primary/60 bg-primary/20 text-[#e8ecf1]"
+                          : "border-[#2a3249] bg-[#151a2c] text-[#8c9ab5] hover:text-[#e8ecf1]",
+                      )}
+                      onClick={() => setActiveSignal(s)}
+                    >
+                      {s.patternName.replace(/\s*\(Counter-Trend\)\s*$/, "")} · {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
             {/* Tradeable badge */}
               <div className={`rounded px-2 py-1 mb-2 ${activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>

@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import type { PatternSketch, PatternSketchPoint } from "@shared/pattern-sketch";
+import {
+  buildPatternOutlineFromCandles,
+  snapSketchToCandleTimes,
+  type OutlineCandle,
+} from "@/lib/pattern-outline-from-candles";
+
+type Bias = "bullish" | "bearish" | "neutral";
+
+function strokeForBias(bias: Bias): string {
+  if (bias === "bullish") return "rgba(56, 189, 248, 0.9)";
+  if (bias === "bearish") return "rgba(96, 165, 250, 0.92)";
+  return "rgba(148, 163, 184, 0.88)";
+}
+
+function fillForBias(bias: Bias): string {
+  if (bias === "bullish") return "rgba(56, 189, 248, 0.12)";
+  if (bias === "bearish") return "rgba(59, 130, 246, 0.12)";
+  return "rgba(148, 163, 184, 0.1)";
+}
+
+function toPx(
+  chart: IChartApi,
+  series: ISeriesApi<"Candlestick">,
+  pt: PatternSketchPoint,
+): { x: number; y: number } | null {
+  const x = chart.timeScale().timeToCoordinate(pt.time as Time);
+  const y = series.priceToCoordinate(pt.price);
+  if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
+}
+
+export function PatternAiOutline({
+  sketch: serverSketch,
+  patternName,
+  candles,
+  bias,
+  chartRef,
+  seriesRef,
+  paneRef,
+  layoutTick = 0,
+  chartReadyTick = 0,
+}: {
+  sketch?: PatternSketch | null;
+  patternName?: string;
+  candles?: OutlineCandle[] | null;
+  bias: Bias;
+  chartRef: RefObject<IChartApi | null>;
+  seriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
+  paneRef: RefObject<HTMLDivElement | null>;
+  layoutTick?: number;
+  chartReadyTick?: number;
+}) {
+  const [, bump] = useState(0);
+  const rafRef = useRef(0);
+  const repaint = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      bump((n) => n + 1);
+    });
+  }, []);
+
+  const sketch = useMemo(() => {
+    const local =
+      patternName && candles && candles.length >= 20
+        ? buildPatternOutlineFromCandles(candles, patternName)
+        : null;
+    const raw = serverSketch && serverSketch.lines.length > 0 ? serverSketch : local;
+    if (!raw) return null;
+    if (candles && candles.length > 0) return snapSketchToCandleTimes(raw, candles);
+    return raw;
+  }, [serverSketch, patternName, candles]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const onRange = () => repaint();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    chart.timeScale().subscribeVisibleTimeRangeChange(onRange);
+    window.addEventListener("resize", onRange);
+    const kick = window.setTimeout(onRange, 80);
+    const kick2 = window.setTimeout(onRange, 400);
+    return () => {
+      window.clearTimeout(kick);
+      window.clearTimeout(kick2);
+      window.removeEventListener("resize", onRange);
+      try {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+        chart.timeScale().unsubscribeVisibleTimeRangeChange(onRange);
+      } catch {
+        /* disposed */
+      }
+    };
+  }, [chartRef, sketch, repaint, chartReadyTick]);
+
+  useEffect(() => {
+    repaint();
+  }, [layoutTick, chartReadyTick, sketch, patternName, repaint]);
+
+  const svg = useMemo(() => {
+    void layoutTick;
+    void chartReadyTick;
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series || !sketch) return null;
+    const stroke = strokeForBias(bias);
+    const fill = fillForBias(bias);
+    const nodes: ReactNode[] = [];
+
+    if (sketch.fill && sketch.fill.length >= 3) {
+      const pxs = sketch.fill.map((p) => toPx(chart, series, p)).filter(Boolean) as { x: number; y: number }[];
+      if (pxs.length >= 3) {
+        nodes.push(
+          <polygon
+            key="fill"
+            points={pxs.map((p) => `${p.x},${p.y}`).join(" ")}
+            fill={fill}
+            stroke="none"
+          />,
+        );
+      }
+    }
+
+    sketch.lines.forEach((line, i) => {
+      const a = toPx(chart, series, line.a);
+      const b = toPx(chart, series, line.b);
+      if (!a || !b) return;
+      nodes.push(
+        <line
+          key={`ln-${i}`}
+          x1={a.x}
+          y1={a.y}
+          x2={b.x}
+          y2={b.y}
+          stroke={stroke}
+          strokeWidth={2}
+          strokeDasharray="8 5"
+          strokeLinecap="round"
+        />,
+      );
+    });
+
+    return nodes.length > 0 ? nodes : null;
+  }, [sketch, bias, chartRef, seriesRef, layoutTick, chartReadyTick]);
+
+  if (!sketch) return null;
+
+  return (
+    <svg
+      className="absolute inset-0 z-[35] overflow-visible pointer-events-none"
+      width="100%"
+      height="100%"
+      data-testid="pattern-ai-outline"
+      aria-hidden
+    >
+      {svg}
+    </svg>
+  );
+}

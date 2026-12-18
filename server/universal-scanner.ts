@@ -29,6 +29,7 @@ import { getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
+import type { PatternSketch } from "@shared/pattern-sketch";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 export { detectStrictFlagWithVolume } from "./pattern-strict-volume";
@@ -115,6 +116,8 @@ export interface EducationalPatternSignal {
   apexEngineNote?: string;
   apexScanState?: "no_pattern" | "ranging" | "bull_flag" | "bear_flag";
   apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
+  /** Detector geometry for faint chart outline. */
+  sketch?: PatternSketch;
 }
 
 export function inferMarketBias(
@@ -345,6 +348,7 @@ function buildEducationalSignalFromCandidate(
     apexEngineNote: apexResult.note,
     apexScanState: apexResult.scanState,
     apexTier,
+    sketch: best.p.sketch,
   };
 }
 

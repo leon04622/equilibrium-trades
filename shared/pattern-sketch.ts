@@ -1,0 +1,10 @@
+/** Unix seconds — same units as lightweight-charts `Time`. */
+export type PatternSketchPoint = { time: number; price: number };
+
+export type PatternSketchLine = { a: PatternSketchPoint; b: PatternSketchPoint };
+
+/** Geometry from the detector so the AI chart can outline the same pattern as Signals. */
+export type PatternSketch = {
+  lines: PatternSketchLine[];
+  fill?: PatternSketchPoint[];
+};

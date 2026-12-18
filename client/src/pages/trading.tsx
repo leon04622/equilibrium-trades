@@ -168,7 +168,7 @@ export default function Trading({ visible = true }: TradingProps) {
     );
     if (rows.length === 0) return null;
     const rank = (s: string) =>
-      s === "developed" ? 3 : s === "breakout_watch" ? 2 : s === "forming" ? 1 : 0;
+      s === "developed" || s === "breakout_watch" ? 2 : s === "forming" ? 1 : 0;
     rows.sort(
       (a: { patternStatus?: string }, b: { patternStatus?: string }) =>
         rank(String(b.patternStatus || "")) - rank(String(a.patternStatus || "")),
