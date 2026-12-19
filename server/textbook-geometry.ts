@@ -34,7 +34,7 @@ export function buildZigZag(candles: HyperliquidCandle[]): Pivot[] {
   if (candles.length < 8) return [];
   const atr = medianRange(candles);
   const last = px(candles[candles.length - 1]!, "c");
-  const minMove = Math.max(atr * 2.3, last * 0.0009);
+  const minMove = Math.max(atr * 1.45, last * 0.00055);
   const n = candles.length;
   let dir = 0;
   let extIdx = 0;
@@ -166,9 +166,9 @@ function maxPoleBars(tf: string): number {
 }
 
 function maxFlagBars(tf: string): number {
-  if (tf === "4h" || tf === "1d") return 12;
-  if (tf === "1h" || tf === "2h") return 16;
-  return 26;
+  if (tf === "4h" || tf === "1d") return 14;
+  if (tf === "1h" || tf === "2h") return 20;
+  return 34;
 }
 
 function minPolePct(tf: string): number {
@@ -207,9 +207,9 @@ function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
     const poleHigh = poleHighs[poleHighs.length - 1]!;
     const flagHighs = highs.filter((h) => h.idx > poleLow.idx);
     const flagLows = lows.filter((l) => l.idx >= poleLow.idx);
-    if (flagHighs.length < 2 || flagLows.length < 2) continue;
-    const h0 = flagHighs[0]!;
+    if (flagHighs.length < 1 || flagLows.length < 2) continue;
     const h1 = flagHighs[flagHighs.length - 1]!;
+    const h0 = flagHighs.length >= 2 ? flagHighs[0]! : h1;
     const l0 = flagLows[0]!;
     const l1 = flagLows[flagLows.length - 1]!;
     const poleH = poleHigh.price - poleLow.price;
@@ -277,9 +277,9 @@ function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
     const poleLow = poleLows[poleLows.length - 1]!;
     const flagLows = lows.filter((l) => l.idx > poleHigh.idx);
     const flagHighs = highs.filter((h) => h.idx >= poleHigh.idx);
-    if (flagLows.length < 2 || flagHighs.length < 2) continue;
-    const l0 = flagLows[0]!;
+    if (flagLows.length < 1 || flagHighs.length < 1) continue;
     const l1 = flagLows[flagLows.length - 1]!;
+    const l0 = flagLows.length >= 2 ? flagLows[0]! : poleLow;
     const h0 = flagHighs[0]!;
     const h1 = flagHighs[flagHighs.length - 1]!;
     const poleH = poleHigh.price - poleLow.price;
@@ -665,9 +665,7 @@ export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: 
   }
   const out: DetectedPattern[] = [];
   const price = lastPrice(slice);
-  const flagHit = names.filter((n) => n === "bull_flag" || n === "bear_flag").some((n) => !!fitForName(slice, n, timeframe));
   for (const name of names) {
-    if (flagHit && name.includes("triangle")) continue;
     const fit = fitForName(slice, name, timeframe);
     if (!fit) continue;
     const status = statusFromFit(slice, name, fit);

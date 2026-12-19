@@ -128,47 +128,35 @@ export function gatherMultiPatternCandidates(
   const apexResult = runApexGeometricFlagScan(candles, timeframe);
   const candMap = new Map<string, { p: DetectedPattern; volumeOk: boolean }>();
 
-  for (const p of detectTextbookPatterns(candles, timeframe)) {
-    if (!flagAgreesWithTrendContext(p, sma, candles)) continue;
-    upsertByScore(candMap, { p, volumeOk: false });
-  }
+  const keep = (p: DetectedPattern | null | undefined, volumeOk: boolean) => {
+    if (!p) return;
+    const refined = refineWithTextbook(candles, p, timeframe);
+    const use = refined ?? p;
+    const reversal =
+      p.name === "head_and_shoulders" ||
+      p.name === "inverse_head_and_shoulders" ||
+      p.name === "double_top" ||
+      p.name === "double_bottom";
+    const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m";
+    if (!refined && reversal && scalp) return;
+    if (!use.sketch || use.sketch.lines.length < 2) return;
+    upsertByScore(candMap, { p: use, volumeOk });
+  };
 
-  if (apexResult.pattern && flagAgreesWithTrendContext(apexResult.pattern, sma, candles)) {
-    const refined = refineWithTextbook(candles, apexResult.pattern, timeframe);
-    if (refined) upsertByScore(candMap, { p: refined, volumeOk: !!apexResult.volumeOk });
-  }
+  for (const p of detectTextbookPatterns(candles, timeframe)) keep(p, false);
 
-  const hs = detectHeadAndShoulders(candles, timeframe);
-  if (hs) {
-    const refined = refineWithTextbook(candles, hs, timeframe);
-    if (refined) upsertByScore(candMap, { p: refined, volumeOk: false });
-  }
-  const ihs = detectInverseHeadAndShoulders(candles, timeframe);
-  if (ihs) {
-    const refined = refineWithTextbook(candles, ihs, timeframe);
-    if (refined) upsertByScore(candMap, { p: refined, volumeOk: false });
-  }
+  if (apexResult.pattern) keep(apexResult.pattern, !!apexResult.volumeOk);
+
+  keep(detectHeadAndShoulders(candles, timeframe), false);
+  keep(detectInverseHeadAndShoulders(candles, timeframe), false);
 
   const strictBull = detectStrictFlagWithVolume(candles, true);
-  if (strictBull && flagAgreesWithTrendContext(strictBull.pattern, sma, candles)) {
-    const refined = refineWithTextbook(candles, strictBull.pattern, timeframe);
-    if (refined) upsertByScore(candMap, { p: refined, volumeOk: strictBull.volumeOk });
-  }
+  if (strictBull) keep(strictBull.pattern, strictBull.volumeOk);
   const strictBear = detectStrictFlagWithVolume(candles, false);
-  if (strictBear && flagAgreesWithTrendContext(strictBear.pattern, sma, candles)) {
-    const refined = refineWithTextbook(candles, strictBear.pattern, timeframe);
-    if (refined) upsertByScore(candMap, { p: refined, volumeOk: strictBear.volumeOk });
-  }
+  if (strictBear) keep(strictBear.pattern, strictBear.volumeOk);
 
   const rows = applyBeginnerOpposingFilters(
-    [...candMap.values()]
-      .map((row) => {
-        const refined = refineWithTextbook(candles, row.p, timeframe);
-        if (!refined?.sketch || refined.sketch.lines.length < 2) return null;
-        return { p: refined, volumeOk: row.volumeOk };
-      })
-      .filter((row): row is MultiPatternGatherRow => !!row)
-      .sort((a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk)),
+    [...candMap.values()].sort((a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk)),
   );
 
   let apexForUi = apexResult;
