@@ -422,7 +422,6 @@ export function PatternScannerUI() {
       return [...prev, label];
     });
     setSearchInput("");
-    setSearchOpen(false);
   }
 
   function starAsset(coin: string) {
