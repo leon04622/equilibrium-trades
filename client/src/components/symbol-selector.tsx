@@ -277,9 +277,6 @@ export function SymbolSelector({ currentSymbol, onSymbolChange }: SymbolSelector
             )}
             <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", open && "rotate-180")} />
           </div>
-          <p className="text-[10px] leading-tight text-muted-foreground">
-            <span className="font-medium text-primary">Click for more</span> markets
-          </p>
         </div>
       </button>
 

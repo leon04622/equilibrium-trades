@@ -23,11 +23,6 @@ function formatSignedPct(v: number): string {
   return `${sign}${v.toFixed(2)}%`;
 }
 
-function positionRoePct(p: Position): number {
-  if (p.margin > 0) return (p.unrealizedPnl / p.margin) * 100;
-  return p.unrealizedPnlPercent ?? 0;
-}
-
 type PnlCardProps = {
   label: string;
   value: string;
@@ -106,30 +101,9 @@ function AllPositionsPnlCard({
       ) : open.length === 0 ? (
         <span className="text-[10px] text-muted-foreground">No open positions</span>
       ) : (
-        <ul className="max-h-[4.5rem] space-y-1 overflow-y-auto pr-0.5 scrollbar-thin">
-          {open.map((p) => {
-            const roe = positionRoePct(p);
-            const rowTone = p.unrealizedPnl > 0 ? "text-bullish" : p.unrealizedPnl < 0 ? "text-bearish" : "";
-            return (
-              <li
-                key={p.id || `${p.coin}-${p.side}`}
-                className="flex items-center justify-between gap-2 text-[10px] leading-tight"
-              >
-                <span className="min-w-0 truncate font-medium text-foreground">
-                  {p.coin}{" "}
-                  <span className={p.side === "long" ? "text-bullish" : "text-bearish"}>
-                    {p.side === "long" ? "Long" : "Short"}
-                  </span>
-                  <span className="text-muted-foreground"> {p.leverage}x</span>
-                </span>
-                <span className={cn("shrink-0 font-mono font-semibold tabular-nums", rowTone)}>
-                  {formatSignedUsd(p.unrealizedPnl)}{" "}
-                  <span className="font-normal opacity-90">({formatSignedPct(roe)})</span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <span className="font-mono text-sm font-bold tabular-nums">
+          {open.length} open
+        </span>
       )}
     </div>
   );

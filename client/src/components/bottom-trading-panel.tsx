@@ -39,6 +39,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
   const [activeTab, setActiveTab] = useState<TabType>("positions");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const didAutoExpandPositions = useRef(false);
   const { positions, openOrders, cancelHLOrder, placeTPSL, connected, currentPrices, closePosition, isClosingPosition } = useTrading();
   const { toast } = useToast();
   const [tpslDialog, setTpslDialog] = useState<TPSLDialogState>({
@@ -65,13 +66,12 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
     }, 400);
   }, []);
 
-  // Debug: log all positions whenever they change
   useEffect(() => {
-    if (positions.length > 0) {
-      const positionLog = positions.map(p => ({ coin: p.coin, side: p.side, size: p.size, pnl: p.unrealizedPnl }));
-      console.log("[positions] all open:", JSON.stringify(positionLog));
+    if (positions.length > 0 && !didAutoExpandPositions.current) {
+      didAutoExpandPositions.current = true;
+      setMobileExpanded(true);
     }
-  }, [positions]);
+  }, [positions.length]);
 
   const filteredPositions = (filterMode === "current" && coin)
     ? positions.filter(p => p.coin === coin)
@@ -377,7 +377,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
         {/* Content area - collapsed on mobile by default */}
         <div className={cn(
           "overflow-auto transition-all",
-          mobileExpanded ? "h-32" : "h-0 md:h-24"
+          mobileExpanded ? "h-44" : "h-0 md:h-40"
         )}>
           {activeTab === "positions" && (
             <PositionsTable 

@@ -732,8 +732,8 @@ export default function Trading({ visible = true }: TradingProps) {
         </div>
       </div>
 
-      {/* Bottom — positions and orders panel — hidden in fullscreen on mobile */}
-      <div className={cn(isFullscreen && "hidden md:block")}>
+      {/* Bottom — positions and orders panel — always reserved on desktop so TP/SL stays on screen */}
+      <div className={cn("shrink-0", isFullscreen && "hidden md:block")}>
         <BottomTradingPanel coin={coin} onCoinChange={setCoin} />
       </div>
 
