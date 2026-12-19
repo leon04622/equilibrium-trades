@@ -27,7 +27,7 @@ import {
 } from "./sma-detection";
 import { getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-candles";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
-import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
+import { gatherMultiPatternCandidates, persistPatternRows } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
 import type { PatternSketch } from "@shared/pattern-sketch";
 
@@ -393,7 +393,9 @@ export async function analyzeEducationalUniversal(
   const crossover = detectCrossover(currentSMA, prevSma);
 
   // Opposing-direction pattern pairs are deduped inside (per coin × timeframe — every TF in MTF scans).
-  const { rows, apexResult } = gatherMultiPatternCandidates(candles, timeframe);
+  const gathered = gatherMultiPatternCandidates(candles, timeframe);
+  const rows = persistPatternRows(coin, timeframe, currentSMA.price, gathered.rows);
+  const apexResult = gathered.apexResult;
 
   if (rows.length === 0) {
     if (!crossover) return [];

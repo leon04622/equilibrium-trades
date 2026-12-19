@@ -24,20 +24,26 @@ import { detectTextbookPatterns, refineWithTextbook } from "./textbook-geometry"
  */
 function flagAgreesWithTrendContext(
   p: DetectedPattern,
-  _sma: SMAValues | null,
+  sma: SMAValues | null,
   candles: HyperliquidCandle[],
 ): boolean {
   if (p.name !== "bull_flag" && p.name !== "bear_flag" && p.name !== "bullish_pennant" && p.name !== "bearish_pennant") {
     return true;
   }
-  const n = Math.min(candles.length, 20);
-  if (n < 8) return true;
-  const slice = candles.slice(-n);
-  const first = parseFloat(slice[0]!.c);
-  const last = parseFloat(slice[slice.length - 1]!.c);
-  const netPct = ((last - first) / Math.max(first, 1e-12)) * 100;
-  if ((p.name === "bull_flag" || p.name === "bullish_pennant") && netPct < -0.12) return false;
-  if ((p.name === "bear_flag" || p.name === "bearish_pennant") && netPct > 0.12) return false;
+  const bull = p.name === "bull_flag" || p.name === "bullish_pennant";
+  const bear = p.name === "bear_flag" || p.name === "bearish_pennant";
+  if (sma) {
+    if (sma.sma21 > sma.sma200 * 1.00015 && bear) return false;
+  }
+  const n = Math.min(candles.length, 8);
+  if (n >= 6) {
+    const slice = candles.slice(-n);
+    const first = parseFloat(slice[0]!.c);
+    const last = parseFloat(slice[slice.length - 1]!.c);
+    const netPct = ((last - first) / Math.max(first, 1e-12)) * 100;
+    if (bull && netPct < -0.15) return false;
+    if (bear && netPct > 0.08) return false;
+  }
   return true;
 }
 
@@ -175,4 +181,83 @@ export function gatherMultiPatternCandidates(
   }
 
   return { rows, apexResult: apexForUi };
+}
+
+type StickyEntry = { row: MultiPatternGatherRow; until: number };
+
+const stickyPatterns = new Map<string, StickyEntry[]>();
+
+function persistTtlMs(timeframe: string): number {
+  if (timeframe === "1m") return 20 * 60_000;
+  if (timeframe === "3m") return 35 * 60_000;
+  if (timeframe === "5m") return 75 * 60_000;
+  if (timeframe === "15m") return 3 * 3600_000;
+  if (timeframe === "30m") return 5 * 3600_000;
+  if (timeframe === "1h") return 10 * 3600_000;
+  if (timeframe === "2h") return 16 * 3600_000;
+  if (timeframe === "4h") return 30 * 3600_000;
+  return 48 * 3600_000;
+}
+
+function patternInvalidated(p: DetectedPattern, price: number): boolean {
+  const bias = getPatternStructuralBias(p);
+  if (bias === "bullish") return price < p.stopLoss;
+  if (bias === "bearish") return price > p.stopLoss;
+  return false;
+}
+
+const STICKY_OPPOSITES: Record<string, string> = {
+  bull_flag: "bear_flag",
+  bear_flag: "bull_flag",
+  bullish_pennant: "bearish_pennant",
+  bearish_pennant: "bullish_pennant",
+  double_top: "double_bottom",
+  double_bottom: "double_top",
+  head_and_shoulders: "inverse_head_and_shoulders",
+  inverse_head_and_shoulders: "head_and_shoulders",
+  rising_wedge: "falling_wedge",
+  falling_wedge: "rising_wedge",
+  ascending_triangle: "descending_triangle",
+  descending_triangle: "ascending_triangle",
+};
+
+/** Keep a forming/triggered setup on the tape until stop invalidation or TTL — don't let the next scan wipe it. */
+export function persistPatternRows(
+  coin: string,
+  timeframe: string,
+  price: number,
+  rows: MultiPatternGatherRow[],
+): MultiPatternGatherRow[] {
+  const key = `${coin}|${timeframe}`;
+  const now = Date.now();
+  const prev = (stickyPatterns.get(key) ?? []).filter(
+    (s) => s.until > now && !patternInvalidated(s.row.p, price),
+  );
+
+  const freshNames = new Set(rows.map((r) => r.p.name));
+  const stickyBull = prev.some((s) => s.row.p.name === "bull_flag" || s.row.p.name === "bullish_pennant");
+  const stickyBear = prev.some((s) => s.row.p.name === "bear_flag" || s.row.p.name === "bearish_pennant");
+
+  let next = rows.filter((r) => {
+    if (stickyBull && (r.p.name === "bear_flag" || r.p.name === "bearish_pennant")) return false;
+    if (stickyBear && (r.p.name === "bull_flag" || r.p.name === "bullish_pennant")) return false;
+    return true;
+  });
+
+  for (const s of prev) {
+    if (freshNames.has(s.row.p.name)) continue;
+    const opp = STICKY_OPPOSITES[s.row.p.name];
+    if (opp && next.some((r) => r.p.name === opp)) continue;
+    next.push(s.row);
+  }
+
+  const ttl = persistTtlMs(timeframe);
+  stickyPatterns.set(
+    key,
+    next.map((row) => ({
+      row,
+      until: now + ttl,
+    })),
+  );
+  return next;
 }
