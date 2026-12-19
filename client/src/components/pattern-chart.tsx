@@ -1447,11 +1447,11 @@ function PatternChartComponent({
   }, [coin, positions, openOrders, nativeTpslOverride, chartVersion, activeSignal, tfPatternSignals]);
 
   const outlineSignals = useMemo(() => {
-    const forming = tfPatternSignals.filter((s) => s.patternStatus === "forming");
-    if (activeSignal && !forming.some((s) => s.id === activeSignal.id)) {
-      return [...forming, activeSignal];
+    const withSketch = tfPatternSignals.filter((s) => (s.sketch?.lines?.length ?? 0) >= 2);
+    if (activeSignal?.sketch && !withSketch.some((s) => s.id === activeSignal.id)) {
+      return [...withSketch, activeSignal];
     }
-    return forming.length > 0 ? forming : activeSignal ? [activeSignal] : [];
+    return withSketch.length > 0 ? withSketch : activeSignal ? [activeSignal] : [];
   }, [tfPatternSignals, activeSignal]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {

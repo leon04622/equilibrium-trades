@@ -12,15 +12,15 @@ import {
 type Bias = "bullish" | "bearish" | "neutral";
 
 function strokeForBias(bias: Bias): string {
-  if (bias === "bullish") return "rgba(56, 189, 248, 0.38)";
-  if (bias === "bearish") return "rgba(96, 165, 250, 0.38)";
-  return "rgba(148, 163, 184, 0.32)";
+  if (bias === "bullish") return "rgba(125, 211, 252, 0.72)";
+  if (bias === "bearish") return "rgba(147, 197, 253, 0.72)";
+  return "rgba(203, 213, 225, 0.62)";
 }
 
 function fillForBias(bias: Bias): string {
-  if (bias === "bullish") return "rgba(56, 189, 248, 0.05)";
-  if (bias === "bearish") return "rgba(59, 130, 246, 0.05)";
-  return "rgba(148, 163, 184, 0.04)";
+  if (bias === "bullish") return "rgba(56, 189, 248, 0.04)";
+  if (bias === "bearish") return "rgba(59, 130, 246, 0.04)";
+  return "rgba(148, 163, 184, 0.03)";
 }
 
 function nearestTime(t: number, times: number[]): number {
@@ -174,8 +174,7 @@ export function PatternAiOutline({
       if (!a || !b) return;
       const role = line.role ?? "channel";
       const isTarget = role === "target";
-      const color = isTarget ? "rgba(56, 189, 248, 0.45)" : stroke;
-      const structure = role === "channel" || role === "neck" || role === "pole";
+      const color = isTarget ? "rgba(125, 211, 252, 0.7)" : stroke;
       nodes.push(
         <line
           key={`ln-${i}`}
@@ -184,8 +183,8 @@ export function PatternAiOutline({
           x2={b.x}
           y2={b.y}
           stroke={color}
-          strokeWidth={isTarget ? 1.35 : structure ? 1.25 : 1.05}
-          strokeDasharray={structure || isTarget ? undefined : "4 4"}
+          strokeWidth={isTarget ? 1.45 : 1.4}
+          strokeDasharray="5 4"
           strokeLinecap="round"
         />,
       );
@@ -224,7 +223,7 @@ export function PatternAiOutline({
       if (lvl.role === "entry") return;
       const y = series.priceToCoordinate(lvl.price);
       if (y == null || !Number.isFinite(y)) return;
-      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.42)" : "rgba(248, 113, 113, 0.42)";
+      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.7)" : "rgba(248, 113, 113, 0.7)";
       nodes.push(
         <line
           key={`lvl-${i}`}
@@ -233,7 +232,8 @@ export function PatternAiOutline({
           x2={w - 8}
           y2={y}
           stroke={color}
-          strokeWidth={1}
+          strokeWidth={1.15}
+          strokeDasharray="6 5"
         />,
         <text
           key={`lvl-lbl-${i}`}
@@ -260,7 +260,7 @@ export function PatternAiOutline({
             fill={stroke}
             fontSize={10}
             fontFamily="ui-sans-serif, system-ui"
-            opacity={0.55}
+            opacity={0.75}
           >
             {sketch.label}
           </text>,

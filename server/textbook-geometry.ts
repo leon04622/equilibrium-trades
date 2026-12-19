@@ -327,53 +327,34 @@ function fitBullFlag(candles: HyperliquidCandle[], _pivots: Pivot[], tf = "5m"):
   return fitLiferFlag(candles, true, tf);
 }
 
-function precedingImpulse(
-  candles: HyperliquidCandle[],
-  startIdx: number,
-  tf: string,
-): "up" | "down" | null {
-  const look = Math.min(startIdx, maxPoleBars(tf));
-  if (look < 6) return null;
-  const slice = candles.slice(startIdx - look, startIdx);
-  const hi = Math.max(...slice.map((c) => px(c, "h")));
-  const lo = Math.min(...slice.map((c) => px(c, "l")));
-  const pct = ((hi - lo) / Math.max(hi, 1e-12)) * 100;
-  if (pct < minPolePct(tf) * 1.15) return null;
-  const first = px(slice[0]!, "c");
-  const last = px(slice[slice.length - 1]!, "c");
-  return last >= first ? "up" : "down";
-}
-
 function fitTriangle(
   candles: HyperliquidCandle[],
   pivots: Pivot[],
   kind: "ascending" | "descending" | "symmetrical",
   tf = "5m",
 ): Fit | null {
-  const highs = pivots.filter((p) => p.kind === "H").slice(-4);
-  const lows = pivots.filter((p) => p.kind === "L").slice(-4);
+  const highs = pivots.filter((p) => p.kind === "H").slice(-5);
+  const lows = pivots.filter((p) => p.kind === "L").slice(-5);
   if (highs.length < 2 || lows.length < 2) return null;
   const h0 = highs[highs.length - 2]!;
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[lows.length - 2]!;
   const l1 = lows[lows.length - 1]!;
-  if (h1.idx - h0.idx < 5 || l1.idx - l0.idx < 5) return null;
+  if (h1.idx - h0.idx < 4 || l1.idx - l0.idx < 4) return null;
   const start = Math.min(h0.idx, l0.idx);
   const end = Math.max(h1.idx, l1.idx);
-  if (end - start < 10) return null;
-  if (end < candles.length - 14) return null;
-  const highFlat = Math.abs(h1.price - h0.price) / h0.price < 0.0028;
-  const lowFlat = Math.abs(l1.price - l0.price) / l0.price < 0.0028;
+  if (end - start < 8) return null;
+  if (end < candles.length - 24) return null;
+  const highFlat = Math.abs(h1.price - h0.price) / h0.price < 0.0048;
+  const lowFlat = Math.abs(l1.price - l0.price) / l0.price < 0.0048;
   const highDrop = (h0.price - h1.price) / h0.price;
   const lowRise = (l1.price - l0.price) / l0.price;
-  const highsDown = highDrop > 0.0045;
-  const lowsUp = lowRise > 0.0045;
+  const highsDown = highDrop > 0.0028;
+  const lowsUp = lowRise > 0.0028;
   if (kind === "ascending" && !(highFlat && lowsUp)) return null;
   if (kind === "descending" && !(lowFlat && highsDown)) return null;
   if (kind === "symmetrical") {
     if (!highsDown || !lowsUp) return null;
-    const impulse = precedingImpulse(candles, start, tf);
-    if (impulse) return null;
     const slopeH = (h1.price - h0.price) / Math.max(h1.idx - h0.idx, 1);
     const slopeL = (l1.price - l0.price) / Math.max(l1.idx - l0.idx, 1);
     if (slopeH >= 0 || slopeL <= 0) return null;
@@ -589,10 +570,11 @@ function fitWedge(candles: HyperliquidCandle[], pivots: Pivot[], rising: boolean
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[lows.length - 2]!;
   const l1 = lows[lows.length - 1]!;
-  const highUp = h1.price > h0.price * 1.002;
-  const highDn = h1.price < h0.price * 0.998;
-  const lowUp = l1.price > l0.price * 1.002;
-  const lowDn = l1.price < l0.price * 0.998;
+  if (Math.max(h1.idx, l1.idx) < candles.length - 22) return null;
+  const highUp = h1.price > h0.price * 1.0012;
+  const highDn = h1.price < h0.price * 0.9988;
+  const lowUp = l1.price > l0.price * 1.0012;
+  const lowDn = l1.price < l0.price * 0.9988;
   if (rising && !(highUp && lowUp && l1.price - l0.price > h1.price - h0.price)) return null;
   if (!rising && !(highDn && lowDn && h0.price - h1.price > l0.price - l1.price)) return null;
   const extra = 4;
@@ -705,12 +687,17 @@ const DISPLAY: Record<string, string> = {
 /** Primary detections that already look like the drawing. */
 export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: string): DetectedPattern[] {
   const slice = candles.slice(-Math.min(candles.length, windowBars(timeframe)));
-  const names: PatternName[] = ["bear_flag", "bull_flag", "ascending_triangle", "descending_triangle", "symmetrical_triangle"];
-  if (timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
-    names.push("head_and_shoulders", "inverse_head_and_shoulders", "rising_wedge", "falling_wedge");
-  }
-  if (timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
-    names.push("double_top", "double_bottom");
+  const names: PatternName[] = [
+    "bear_flag",
+    "bull_flag",
+    "ascending_triangle",
+    "descending_triangle",
+    "symmetrical_triangle",
+    "rising_wedge",
+    "falling_wedge",
+  ];
+  if (timeframe === "30m" || timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
+    names.push("head_and_shoulders", "inverse_head_and_shoulders", "double_top", "double_bottom");
   }
   const out: DetectedPattern[] = [];
   const price = lastPrice(slice);
@@ -760,7 +747,7 @@ export function refineWithTextbook(
   pattern: DetectedPattern,
   timeframe: string,
 ): DetectedPattern | null {
-  const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m";
+  const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m";
   if (scalp) {
     if (
       pattern.name === "head_and_shoulders" ||

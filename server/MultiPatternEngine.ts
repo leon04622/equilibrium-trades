@@ -8,6 +8,7 @@
 import type { HyperliquidCandle } from "./hyperliquid";
 import {
   calculateSMAFromCandles,
+  collectPatternCandidates,
   getPatternStructuralBias,
   type DetectedPattern,
   type SMAValues,
@@ -145,7 +146,7 @@ export function gatherMultiPatternCandidates(
       p.name === "inverse_head_and_shoulders" ||
       p.name === "double_top" ||
       p.name === "double_bottom";
-    const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m";
+    const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m";
     if (!refined && reversal && scalp) return;
     if (!use.sketch || use.sketch.lines.length < 2) return;
     if (!flagAgreesWithTrendContext(use, sma, candles)) return;
@@ -153,6 +154,7 @@ export function gatherMultiPatternCandidates(
   };
 
   for (const p of detectTextbookPatterns(candles, timeframe)) keep(p, false);
+  for (const p of collectPatternCandidates(candles, timeframe, { skipFlags: true })) keep(p, false);
 
   if (apexResult.pattern) keep(apexResult.pattern, !!apexResult.volumeOk);
 
