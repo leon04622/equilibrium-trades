@@ -1,12 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { RefreshCw, Activity, Search, X, Star, ChevronDown } from "lucide-react";
+import { RefreshCw, Activity, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SCAN_ALL_TIMEFRAMES, type ScanTimeframe } from "@shared/scan-timeframes";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useWallet } from "@/lib/wallet-context";
-import { Input } from "@/components/ui/input";
 import {
   PatternResults,
   type PatternSignal,
@@ -18,6 +17,7 @@ import {
   subscribeMarketFavorites,
   toggleMarketFavorite,
 } from "@/lib/market-favorites";
+import { MarketAssetDropdown } from "@/components/market-asset-dropdown";
 
 export type { PatternSignal };
 
@@ -169,8 +169,6 @@ export function PatternScannerUI() {
   const { address } = useWallet();
   const queryClient = useQueryClient();
   const forceNocacheRef = useRef(false);
-  const searchBoxRef = useRef<HTMLDivElement>(null);
-  const assetPickerRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
   const [selectedTimeframe, setSelectedTimeframe] = useState<ScannerTfSelection>(
@@ -180,15 +178,11 @@ export function PatternScannerUI() {
     initialSession?.selectedMarketLabels ?? [],
   );
   const [searchInput, setSearchInput] = useState(initialSession?.searchInput ?? "");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string>("");
   const [isSavingSet, setIsSavingSet] = useState(false);
   const [isApplyingSavedSet, setIsApplyingSavedSet] = useState(false);
   const [activeTab, setActiveTab] = useState<ScannerResultTab>(initialSession?.activeTab ?? "all");
-  const [assetDirTab, setAssetDirTab] = useState<AssetDirTab>(initialSession?.assetDirTab ?? "all");
   const [scanFavoritesOnly, setScanFavoritesOnly] = useState(initialSession?.scanFavoritesOnly ?? false);
-  const [assetFilter, setAssetFilter] = useState("");
-  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(loadMarketFavorites);
 
   const marketsQuery = useQuery<ScannerMarketsPayload>({
@@ -260,79 +254,10 @@ export function PatternScannerUI() {
   const usingSearchScope = searchTerms.length > 0 || (scanFavoritesOnly && favorites.size > 0);
   const noSearchMatches = usingSearchScope && matchedScanCoins.length === 0;
   const effectiveUniverseCount = usingSearchScope ? matchedScanCoins.length : universeCount;
-  const autocompleteOptions = useMemo(() => {
-    const fragment = normalizeScanText(searchInput);
-    if (!fragment) return [];
-    const ranked = tickers
-      .map((coin) => {
-        const label = buildScannerMarketLabel(coin, displayByCoin);
-        if (
-          selectedMarketLabels.some((selected) => normalizeScanText(selected) === normalizeScanText(label))
-        ) {
-          return null;
-        }
-        const rawNorm = normalizeScanText(coin);
-        const labelNorm = normalizeScanText(label);
-        const exact = rawNorm === fragment || labelNorm === fragment;
-        const starts =
-          rawNorm.startsWith(fragment) || labelNorm.startsWith(fragment);
-        const includes =
-          rawNorm.includes(fragment) || labelNorm.includes(fragment);
-        if (!exact && !starts && !includes) return null;
-        return {
-          coin,
-          label,
-          score: exact ? 0 : starts ? 1 : 2,
-        };
-      })
-      .filter((v): v is { coin: string; label: string; score: number } => v !== null)
-      .sort((a, b) => {
-        if (a.score !== b.score) return a.score - b.score;
-        return a.label.localeCompare(b.label);
-      });
-    return ranked.slice(0, 12);
-  }, [searchInput, tickers, displayByCoin, selectedMarketLabels]);
-
   const currentScopedCoins = useMemo(() => {
     if (matchedScanCoins.length === 0) return [];
     return matchedScanCoins;
   }, [matchedScanCoins]);
-
-  const assetCatalog = useMemo(() => {
-    const fragment = normalizeScanText(assetFilter);
-    const rows = tickers.map((coin) => {
-      const label = buildScannerMarketLabel(coin, displayByCoin);
-      return {
-        coin,
-        label,
-        isSpot: coin.startsWith("@"),
-        starred: favorites.has(coin),
-      };
-    });
-    const filtered = rows.filter((row) => {
-      if (assetDirTab === "favorites" && !row.starred) return false;
-      if (!fragment) return true;
-      return (
-        normalizeScanText(row.coin).includes(fragment) ||
-        normalizeScanText(row.label).includes(fragment)
-      );
-    });
-    filtered.sort((a, b) => {
-      if (assetDirTab === "all" && a.starred !== b.starred) return a.starred ? -1 : 1;
-      return a.label.localeCompare(b.label);
-    });
-    return filtered;
-  }, [tickers, displayByCoin, favorites, assetFilter, assetDirTab]);
-
-  const assetPreviewLabels = useMemo(() => {
-    const starred = tickers
-      .filter((coin) => favorites.has(coin))
-      .map((coin) => buildScannerMarketLabel(coin, displayByCoin));
-    const source = starred.length > 0
-      ? starred
-      : tickers.slice(0, 3).map((coin) => buildScannerMarketLabel(coin, displayByCoin));
-    return source.slice(0, 3);
-  }, [tickers, favorites, displayByCoin]);
 
   const fastTfParam = useMemo(() => {
     if (selectedTimeframe === "all") {
@@ -448,27 +373,6 @@ export function PatternScannerUI() {
   }, [isFetching]);
 
   useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      const target = event.target as Node;
-      if (!searchBoxRef.current?.contains(target)) {
-        setSearchOpen(false);
-      }
-      if (!assetPickerRef.current?.contains(target)) {
-        setAssetPickerOpen(false);
-      }
-    }
-    function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setAssetPickerOpen(false);
-    }
-    document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, []);
-
-  useEffect(() => {
     const node = rootRef.current;
     const initialScrollTop = initialSession?.scrollTop ?? 0;
     if (!node || initialScrollTop <= 0) return;
@@ -486,11 +390,11 @@ export function PatternScannerUI() {
       selectedMarketLabels,
       searchInput,
       activeTab,
-      assetDirTab,
+      assetDirTab: initialSession?.assetDirTab ?? "all",
       scanFavoritesOnly,
       scrollTop: rootRef.current?.scrollTop ?? 0,
     });
-  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, assetDirTab, scanFavoritesOnly]);
+  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, scanFavoritesOnly, initialSession?.assetDirTab]);
 
   useEffect(() => {
     const node = rootRef.current;
@@ -501,14 +405,14 @@ export function PatternScannerUI() {
         selectedMarketLabels,
         searchInput,
         activeTab,
-        assetDirTab,
+        assetDirTab: initialSession?.assetDirTab ?? "all",
         scanFavoritesOnly,
         scrollTop: node.scrollTop,
       });
     };
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => node.removeEventListener("scroll", onScroll);
-  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, assetDirTab, scanFavoritesOnly]);
+  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, scanFavoritesOnly, initialSession?.assetDirTab]);
 
   function applySearchSelection(label: string) {
     setSelectedMarketLabels((prev) => {
@@ -629,7 +533,7 @@ export function PatternScannerUI() {
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <Activity className="h-6 w-6 md:h-8 md:w-8 text-primary" />
-          <h1 className="text-xl md:text-3xl font-display font-bold">Market scanner</h1>
+          <h1 className="text-xl md:text-3xl font-display font-bold">AI Signals</h1>
         </div>
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs md:text-sm text-muted-foreground">
@@ -676,53 +580,18 @@ export function PatternScannerUI() {
 
       <div className="space-y-1.5">
         <p className="text-[10px] md:text-xs text-muted-foreground font-medium uppercase tracking-wide">Scan markets</p>
-        <div ref={searchBoxRef} className="relative max-w-xl">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={searchInput}
-            onChange={(e) => {
-              setSearchInput(e.target.value);
-              setSearchOpen(true);
-            }}
-            onFocus={() => setSearchOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setSearchOpen(false);
-                return;
-              }
-              if (e.key === "Backspace" && !searchInput && selectedMarketLabels.length > 0) {
-                setSelectedMarketLabels((prev) => prev.slice(0, -1));
-                return;
-              }
-              if (e.key === "Enter" && autocompleteOptions.length > 0) {
-                e.preventDefault();
-                applySearchSelection(autocompleteOptions[0]!.label);
-              }
-            }}
-            placeholder={
-              selectedMarketLabels.length > 0
-                ? "Add another market..."
-                : "Type BTC, ETH, SOL, BTC-USDC, or any market name"
-            }
-            className="pl-9"
-            data-testid="input-scan-markets"
-          />
-          {searchOpen && autocompleteOptions.length > 0 ? (
-            <div className="absolute z-30 mt-2 w-full rounded-md border bg-popover p-1 shadow-lg">
-              {autocompleteOptions.map((option) => (
-                <button
-                  key={option.coin}
-                  type="button"
-                  className="flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                  onClick={() => applySearchSelection(option.label)}
-                >
-                  <span className="truncate">{option.label}</span>
-                  <span className="ml-3 shrink-0 text-xs text-muted-foreground">{option.coin}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
+        <MarketAssetDropdown
+          tickers={tickers}
+          displayByCoin={displayByCoin}
+          loading={marketsQuery.isLoading}
+          favorites={favorites}
+          onToggleFavorite={starAsset}
+          onSelect={(label) => applySearchSelection(label)}
+          selectedLabels={selectedMarketLabels}
+          scanFavoritesOnly={scanFavoritesOnly}
+          onScanFavoritesToggle={() => setScanFavoritesOnly((v) => !v)}
+          triggerTestId="input-scan-markets"
+        />
         {selectedMarketLabels.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             {selectedMarketLabels.map((label) => (
@@ -790,7 +659,7 @@ export function PatternScannerUI() {
           ) : null}
         </div>
         <p className="text-[10px] md:text-xs text-muted-foreground">
-          Leave blank to scan the whole universe, or open the market list and star what you use most.
+          Click the market bar to open the full list. Star favorites, or leave it closed to scan everything.
         </p>
         {usingSearchScope ? (
           <p className="text-[10px] md:text-xs text-muted-foreground">
@@ -809,153 +678,6 @@ export function PatternScannerUI() {
               "No markets matched that search yet."
             )}
           </p>
-        ) : null}
-      </div>
-
-      <div ref={assetPickerRef} className="relative max-w-xl space-y-1.5">
-        <p className="text-[10px] md:text-xs text-muted-foreground font-medium uppercase tracking-wide">
-          Markets
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setAssetPickerOpen((open) => !open)}
-            aria-expanded={assetPickerOpen}
-            aria-haspopup="listbox"
-            className={cn(
-              "flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-card px-2.5 py-1.5 text-left transition-colors hover:bg-accent/60",
-              assetPickerOpen && "border-primary/50 bg-accent/40",
-            )}
-            data-testid="button-open-asset-picker"
-          >
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/20">
-              <span className="text-[10px] font-bold text-primary">
-                {(assetPreviewLabels[0] || "M").slice(0, 1)}
-              </span>
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold">
-                  {assetPreviewLabels[0] || "All markets"}
-                </span>
-                <ChevronDown
-                  className={cn(
-                    "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
-                    assetPickerOpen && "rotate-180",
-                  )}
-                />
-              </div>
-              <p className="truncate text-[10px] text-muted-foreground">
-                {assetPreviewLabels.length > 0
-                  ? assetPreviewLabels.join(" · ")
-                  : `${tickers.length || "…"} markets`}
-                {" · "}
-                <span className="font-medium text-primary">Click for more</span>
-              </p>
-            </div>
-          </button>
-          <Button
-            type="button"
-            size="sm"
-            variant={scanFavoritesOnly ? "secondary" : "outline"}
-            className="h-8 px-2 text-xs shrink-0"
-            onClick={() => setScanFavoritesOnly((v) => !v)}
-            disabled={favorites.size === 0}
-            data-testid="button-scan-favorites"
-          >
-            {scanFavoritesOnly ? "Scanning favorites" : "Scan favorites"}
-          </Button>
-        </div>
-
-        {assetPickerOpen ? (
-          <div className="absolute z-40 mt-1 w-full overflow-hidden rounded-lg border border-border bg-card shadow-2xl">
-            <div className="flex items-center gap-2 border-b border-border p-1.5">
-              <div className="relative flex-1">
-                <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={assetFilter}
-                  onChange={(e) => setAssetFilter(e.target.value)}
-                  placeholder="Search markets…"
-                  className="h-7 pl-7 text-xs"
-                  data-testid="input-asset-directory"
-                  autoFocus
-                />
-              </div>
-              <span className="pr-1 text-[10px] text-muted-foreground whitespace-nowrap">
-                {favorites.size} ★
-              </span>
-            </div>
-            <div className="flex items-center gap-0 px-2">
-              {([
-                { id: "all" as const, label: `All (${tickers.length || "…"})` },
-                { id: "favorites" as const, label: `Favorites (${favorites.size})` },
-              ]).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setAssetDirTab(tab.id)}
-                  className={cn(
-                    "px-2.5 py-1.5 text-[11px] font-medium border-b-2 transition-colors",
-                    assetDirTab === tab.id
-                      ? "border-primary text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-            <div className="max-h-[240px] overflow-y-auto">
-              {marketsQuery.isLoading ? (
-                <p className="px-3 py-5 text-center text-xs text-muted-foreground">Loading markets…</p>
-              ) : assetCatalog.length === 0 ? (
-                <p className="px-3 py-5 text-center text-xs text-muted-foreground">
-                  {assetDirTab === "favorites"
-                    ? "Star markets you use most. They stay here and in the trade picker."
-                    : "No markets matched that filter."}
-                </p>
-              ) : (
-                assetCatalog.map((row) => (
-                  <div
-                    key={row.coin}
-                    className="flex items-center gap-1 border-b border-border/30 px-1.5 py-1 last:border-b-0 hover:bg-accent/50"
-                  >
-                    <button
-                      type="button"
-                      className={cn(
-                        "flex h-6 w-6 shrink-0 items-center justify-center rounded",
-                        row.starred ? "text-yellow-400" : "text-muted-foreground/35 hover:text-yellow-300",
-                      )}
-                      aria-label={row.starred ? `Unfavorite ${row.label}` : `Favorite ${row.label}`}
-                      onClick={() => starAsset(row.coin)}
-                      data-testid={`star-scanner-${row.coin}`}
-                    >
-                      <Star className="h-3 w-3" fill={row.starred ? "currentColor" : "none"} />
-                    </button>
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                      onClick={() => applySearchSelection(row.label)}
-                    >
-                      <span className="truncate text-xs font-semibold">{row.label}</span>
-                      <span className="flex shrink-0 items-center gap-1 text-[9px] text-muted-foreground">
-                        {row.isSpot ? (
-                          <span className="rounded border border-blue-400/30 bg-blue-400/10 px-1 text-blue-400">
-                            Spot
-                          </span>
-                        ) : (
-                          <span className="rounded border px-1">Perp</span>
-                        )}
-                      </span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-            <p className="border-t border-border/60 px-2 py-1 text-[10px] text-muted-foreground">
-              Star to favorite · click a name to add it to this scan
-            </p>
-          </div>
         ) : null}
       </div>
 
