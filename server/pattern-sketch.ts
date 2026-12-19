@@ -201,61 +201,57 @@ export function sketchFlagChannel(
   const end = bullish ? poleHi : poleLo;
   if (end.idx <= start.idx) return undefined;
 
+  const step = barStep(flag);
   const tFlag0 = tAt(flag, 0);
-  const tFlagN = tAt(flag, flag.length - 1) + barStep(flag) * 1;
-  const dt = Math.max(1, tFlagN - tFlag0);
-  const flagHi = Math.max(...flag.map((c) => parseFloat(c.h)));
-  const flagLo = Math.min(...flag.map((c) => parseFloat(c.l)));
-  const height = Math.max(flagHi - flagLo, Math.abs(end.price) * 0.0012);
-
-  const firstMid = (parseFloat(flag[0]!.h) + parseFloat(flag[0]!.l)) / 2;
-  const lastMid =
-    (parseFloat(flag[flag.length - 1]!.h) + parseFloat(flag[flag.length - 1]!.l)) / 2;
-  let slope = (lastMid - firstMid) / dt;
-  const maxSlope = (height * 0.4) / dt;
-  if (slope > maxSlope) slope = maxSlope;
-  if (slope < -maxSlope) slope = -maxSlope;
-  if (!bullish && slope < 0) slope = 0.15 * maxSlope;
-  if (bullish && slope > 0) slope = -0.15 * maxSlope;
-
-  // Bear: pole dumps into the BOTTOM-LEFT of the flag. Bull: pole rallies into the TOP-LEFT.
-  const base0 = bullish ? flagHi : flagLo;
-  const far0 = bullish ? flagHi - height : flagLo + height;
-  const poleLine: PatternSketchLine = {
-    a: { time: tAt(pole, start.idx), price: start.price },
-    b: { time: tFlag0, price: base0 },
-  };
-  const base: PatternSketchLine = {
-    a: { time: tFlag0, price: base0 },
-    b: { time: tFlagN, price: base0 + slope * dt },
-  };
-  const far: PatternSketchLine = {
-    a: { time: tFlag0, price: far0 },
-    b: { time: tFlagN, price: far0 + slope * dt },
-  };
-  const upper = bullish ? base : far;
-  const lower = bullish ? far : base;
-  const trigger = { time: tFlagN, price: base0 + slope * dt };
-  const lines: PatternSketchLine[] = [poleLine, upper, lower];
-  if (trade && Number.isFinite(trade.takeProfit)) {
-    lines.push({
+  const tLast = tAt(flag, flag.length - 1);
+  const tFlagN = tLast + step * 3;
+  const leftN = Math.max(3, Math.floor(flag.length * 0.4));
+  const rightN = Math.max(3, Math.floor(flag.length * 0.4));
+  const left = flag.slice(0, leftN);
+  const right = flag.slice(-rightN);
+  const leftHi = Math.max(...left.map((c) => parseFloat(c.h)));
+  const leftLo = Math.min(...left.map((c) => parseFloat(c.l)));
+  const rightHi = Math.max(...right.map((c) => parseFloat(c.h)));
+  const rightLo = Math.min(...right.map((c) => parseFloat(c.l)));
+  const upper: PatternSketchLine = bullish
+    ? { a: { time: tFlag0, price: leftHi }, b: { time: tFlagN, price: leftHi }, role: "channel" }
+    : {
+        a: { time: tFlag0, price: leftHi },
+        b: { time: tFlagN, price: rightHi <= leftHi ? rightHi : leftHi },
+        role: "channel",
+      };
+  const lower: PatternSketchLine = bullish
+    ? { a: { time: tFlag0, price: leftLo }, b: { time: tFlagN, price: rightLo }, role: "channel" }
+    : { a: { time: tFlag0, price: leftLo }, b: { time: tFlagN, price: leftLo }, role: "channel" };
+  const trigger = { time: tLast + step, price: bullish ? leftHi : leftLo };
+  const poleH = Math.abs(end.price - start.price);
+  const tp =
+    trade && Number.isFinite(trade.takeProfit)
+      ? trade.takeProfit
+      : bullish
+        ? trigger.price + poleH
+        : trigger.price - poleH;
+  const sl =
+    trade && Number.isFinite(trade.stopLoss)
+      ? trade.stopLoss
+      : bullish
+        ? start.price * 0.9975
+        : start.price * 1.0015;
+  const lines: PatternSketchLine[] = [
+    upper,
+    lower,
+    {
       a: trigger,
-      b: { time: tFlagN + barStep(flag) * 10, price: trade.takeProfit },
-    });
-  }
-
+      b: { time: trigger.time + step * 8, price: tp },
+      role: "target",
+    },
+  ];
   return withTradeLevels(
     {
       lines,
-      fill: fillOf(upper, lower),
-      anchors: [
-        { time: tAt(pole, start.idx), price: start.price },
-        { time: tFlag0, price: base0 },
-        trigger,
-      ],
       label: bullish ? "Bull flag" : "Bear flag",
     },
-    trade ?? {},
+    { stopLoss: sl, takeProfit: tp, entry: trigger.price },
   );
 }
 

@@ -151,14 +151,19 @@ export function snapSketchToCandleTimes(
     time: snapOne(p.time, minT),
     price: p.price,
   });
+  const lastT = times[times.length - 1]!;
+  const snapKeepFuture = (p: PatternSketchPoint, minT?: number): PatternSketchPoint => {
+    if (p.time > lastT) return p;
+    return snapPt(p, minT);
+  };
   return {
     ...sketch,
     lines: sketch.lines.map((ln) => {
-      const a = snapPt(ln.a);
-      const b = snapPt(ln.b, a.time + 1);
-      return { a, b };
+      const a = snapKeepFuture(ln.a);
+      const b = snapKeepFuture(ln.b, a.time + 1);
+      return { ...ln, a, b };
     }),
-    fill: sketch.fill?.map((p) => snapPt(p)),
-    anchors: sketch.anchors?.map((p) => snapPt(p)),
+    fill: sketch.fill?.map((p) => snapKeepFuture(p)),
+    anchors: sketch.anchors?.map((p) => snapKeepFuture(p)),
   };
 }

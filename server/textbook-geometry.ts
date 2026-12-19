@@ -203,107 +203,6 @@ function minPolePct(tf: string): number {
   return 0.22;
 }
 
-function flagLookbackBars(tf: string): number {
-  if (tf === "1d") return 48;
-  if (tf === "4h") return 70;
-  if (tf === "1h" || tf === "2h") return 90;
-  if (tf === "1m") return 280;
-  return 180;
-}
-
-type FlagPick = {
-  poleHigh: Pivot;
-  poleLow: Pivot;
-  h0: Pivot;
-  h1: Pivot;
-  l0: Pivot;
-  l1: Pivot;
-  poleH: number;
-};
-
-function sketchFlagFit(
-  candles: HyperliquidCandle[],
-  pick: FlagPick,
-  bullish: boolean,
-  tf: string,
-): Fit {
-  const extra = isHtf(tf) ? 3 : 5;
-  const { poleHigh, poleLow, h0, h1, l0, l1, poleH } = pick;
-  const upper = nearlyFlat(h0.price, h1.price, 0.003)
-    ? horizontalSR(candles, h0.idx, h1.idx, Math.min(h0.price, h1.price), extra, "channel")
-    : line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
-  const lower = nearlyFlat(l0.price, l1.price, 0.003)
-    ? horizontalSR(candles, l0.idx, l1.idx, Math.max(l0.price, l1.price), extra, "channel")
-    : line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
-  const entry = bullish ? upper.b.price : lower.b.price;
-  const sl = bullish ? poleLow.price * 0.9975 : poleHigh.price * 1.0015;
-  const tp = bullish ? entry + poleH : entry - poleH;
-  const from = bullish ? upper.b : lower.b;
-  return {
-    confidence: 68,
-    entry,
-    stopLoss: sl,
-    takeProfit: tp,
-    sketch: {
-      lines: [upper, lower, measuredMove(from, poleH, bullish, barSec(candles))],
-      fill: [upper.a, upper.b, lower.b, lower.a],
-      anchors: [
-        pt(candles, poleLow.idx, poleLow.price),
-        pt(candles, poleHigh.idx, poleHigh.price),
-        pt(candles, h0.idx, h0.price),
-        pt(candles, h1.idx, h1.price),
-        pt(candles, l0.idx, l0.price),
-        pt(candles, l1.idx, l1.price),
-      ],
-      label: bullish ? "Bull flag" : "Bear flag",
-      levels: levelsOf(entry, sl, tp),
-    },
-  };
-}
-
-function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): Fit | null {
-  const n = candles.length;
-  const recent = pivots.filter((p) => p.idx >= n - flagLookbackBars(tf));
-  const lows = recent.filter((p) => p.kind === "L");
-  const highs = recent.filter((p) => p.kind === "H");
-  if (lows.length < 3 || highs.length < 3) return fitRightEdgeFlag(candles, false, tf);
-
-  let chosen: FlagPick | null = null;
-  let bestScore = -1;
-
-  for (let i = lows.length - 1; i >= 0; i--) {
-    const poleLow = lows[i]!;
-    const flagLen = n - 1 - poleLow.idx;
-    if (flagLen < 8 || flagLen > maxFlagBars(tf)) continue;
-    const poleHighs = highs.filter(
-      (h) => h.idx < poleLow.idx && poleLow.idx - h.idx <= maxPoleBars(tf) && poleLow.idx - h.idx >= 3,
-    );
-    if (poleHighs.length === 0) continue;
-    const poleHigh = poleHighs.reduce((a, b) => (a.price >= b.price ? a : b));
-    const flagHighs = highs.filter((h) => h.idx > poleLow.idx && h.idx < n - 1);
-    const flagLows = lows.filter((l) => l.idx > poleLow.idx);
-    if (flagHighs.length < 2 || flagLows.length < 2) continue;
-    const h1 = flagHighs[flagHighs.length - 1]!;
-    if (h1.idx < n - 18) continue;
-    const h0 = flagHighs[0]!;
-    const l0 = flagLows[0]!;
-    const l1 = flagLows[flagLows.length - 1]!;
-    const poleH = poleHigh.price - poleLow.price;
-    if (poleH <= 0) continue;
-    if ((poleH / poleHigh.price) * 100 < minPolePct(tf)) continue;
-    if (h1.price > poleHigh.price * 1.004) continue;
-    const retr = (Math.max(...flagHighs.map((h) => h.price)) - poleLow.price) / poleH;
-    if (retr < 0.12 || retr > 0.62) continue;
-    if (l1.price > h1.price) continue;
-    const score = (poleH / poleHigh.price) * 100 + flagLen * 0.12;
-    if (score <= bestScore) continue;
-    bestScore = score;
-    chosen = { poleHigh, poleLow, h0, h1, l0, l1, poleH };
-  }
-  if (!chosen) return fitRightEdgeFlag(candles, false, tf);
-  return sketchFlagFit(candles, chosen, false, tf);
-}
-
 function extremeIdx(
   bars: HyperliquidCandle[],
   offset: number,
@@ -322,21 +221,72 @@ function extremeIdx(
   return { idx, price };
 }
 
-function fitRightEdgeFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fit | null {
+/** Lifer-style flag: pole, then the whole coil — flat resistance + sloping support, arrow, SL at the pool. */
+function paintLiferFlag(
+  candles: HyperliquidCandle[],
+  iFlag0: number,
+  poleBot: number,
+  poleTop: number,
+  bullish: boolean,
+): Fit | null {
+  const n = candles.length;
+  const flag = candles.slice(iFlag0);
+  if (flag.length < 8) return null;
+  const extra = 4;
+  const leftN = Math.max(3, Math.floor(flag.length * 0.4));
+  const rightN = Math.max(3, Math.floor(flag.length * 0.4));
+  const left = flag.slice(0, leftN);
+  const right = flag.slice(-rightN);
+  const iRight = iFlag0 + flag.length - right.length;
+  const h0 = extremeIdx(left, iFlag0, "h", true);
+  const l0 = extremeIdx(left, iFlag0, "l", false);
+  const h1 = extremeIdx(right, iRight, "h", true);
+  const l1 = extremeIdx(right, iRight, "l", false);
+  const poleH = poleTop - poleBot;
+  let upper: PatternSketchLine;
+  let lower: PatternSketchLine;
+  if (bullish) {
+    const cap = h0.price;
+    upper = horizontalSR(candles, h0.idx, n - 1, cap, extra, "channel");
+    lower = line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
+  } else {
+    const floor = l0.price;
+    lower = horizontalSR(candles, l0.idx, n - 1, floor, extra, "channel");
+    upper = line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
+  }
+  if (lower.b.price >= upper.b.price) return null;
+  const entry = bullish ? upper.b.price : lower.b.price;
+  const sl = bullish ? poleBot * 0.9975 : poleTop * 1.0015;
+  const tp = bullish ? entry + poleH : entry - poleH;
+  const from = bullish ? upper.b : lower.b;
+  return {
+    confidence: 70,
+    entry,
+    stopLoss: sl,
+    takeProfit: tp,
+    sketch: {
+      lines: [upper, lower, measuredMove(from, poleH, bullish, barSec(candles))],
+      label: bullish ? "Bull flag" : "Bear flag",
+      levels: levelsOf(entry, sl, tp),
+    },
+  };
+}
+
+function fitLiferFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fit | null {
   const n = candles.length;
   if (n < 24) return null;
-  let best: Fit | null = null;
-  let bestSc = -1;
   const maxP = maxPoleBars(tf);
   const maxF = maxFlagBars(tf);
-  const minF = Math.max(12, Math.floor(maxF * 0.28));
-  for (let flagLen = maxF; flagLen >= minF; flagLen -= 2) {
-    for (let poleLen = maxP; poleLen >= 6; poleLen -= 2) {
-      if (n < poleLen + flagLen) continue;
-      const iFlag0 = n - flagLen;
+  const minF = Math.max(12, Math.floor(maxF * 0.22));
+  let best: Fit | null = null;
+  let bestSc = -1;
+  for (let flagLen = maxF; flagLen >= minF; flagLen -= 1) {
+    const iFlag0 = n - flagLen;
+    if (iFlag0 < 8) continue;
+    for (let poleLen = 8; poleLen <= maxP; poleLen += 1) {
+      if (iFlag0 - poleLen < 0) continue;
       const pole = candles.slice(iFlag0 - poleLen, iFlag0);
-      const flag = candles.slice(iFlag0, n - 1);
-      if (flag.length < 8) continue;
+      const flag = candles.slice(iFlag0);
       const poleTop = Math.max(...pole.map((c) => px(c, "h")));
       const poleBot = Math.min(...pole.map((c) => px(c, "l")));
       const poleH = poleTop - poleBot;
@@ -350,100 +300,31 @@ function fitRightEdgeFlag(candles: HyperliquidCandle[], bullish: boolean, tf: st
       const flagHi = Math.max(...flag.map((c) => px(c, "h")));
       const flagLo = Math.min(...flag.map((c) => px(c, "l")));
       const flagRange = flagHi - flagLo;
-      if (flagRange / poleH > 0.62) continue;
+      if (flagRange / poleH > 0.7) continue;
       if (bullish) {
-        if (flagLo < poleBot * 0.998) continue;
-        if ((poleTop - flagLo) / poleH > 0.62) continue;
+        if (flagLo < poleBot * 0.997) continue;
+        if ((poleTop - flagLo) / poleH > 0.7) continue;
       } else {
-        if (flagHi > poleTop * 1.002) continue;
-        if ((flagHi - poleBot) / poleH > 0.62) continue;
+        if (flagHi > poleTop * 1.003) continue;
+        if ((flagHi - poleBot) / poleH > 0.7) continue;
       }
-      const third = Math.max(3, Math.floor(flag.length / 3));
-      const left = flag.slice(0, third);
-      const right = flag.slice(-third);
-      const h0 = extremeIdx(left, iFlag0, "h", true);
-      const h1 = extremeIdx(right, n - 1 - flag.length + (flag.length - third), "h", true);
-      const l0 = extremeIdx(left, iFlag0, "l", false);
-      const l1 = extremeIdx(right, n - 1 - flag.length + (flag.length - third), "l", false);
-      const extra = isHtf(tf) ? 3 : 5;
-      const upper = nearlyFlat(h0.price, h1.price, 0.003)
-        ? horizontalSR(candles, h0.idx, h1.idx, Math.min(h0.price, h1.price), extra, "channel")
-        : line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
-      const lower = nearlyFlat(l0.price, l1.price, 0.003)
-        ? horizontalSR(candles, l0.idx, l1.idx, Math.max(l0.price, l1.price), extra, "channel")
-        : line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
-      if (lower.b.price >= upper.b.price) continue;
-      const entry = bullish ? upper.b.price : lower.b.price;
-      const sl = bullish ? poleBot * 0.9975 : poleTop * 1.0025;
-      const tp = bullish ? entry + poleH : entry - poleH;
-      const sc = polePct * 3 + flagLen * 0.2;
+      const painted = paintLiferFlag(candles, iFlag0, poleBot, poleTop, bullish);
+      if (!painted) continue;
+      const sc = polePct * 8 + flagLen * 0.45;
       if (sc <= bestSc) continue;
       bestSc = sc;
-      const from = bullish ? upper.b : lower.b;
-      best = {
-        confidence: 63,
-        entry,
-        stopLoss: sl,
-        takeProfit: tp,
-        sketch: {
-          lines: [upper, lower, measuredMove(from, poleH, bullish, barSec(candles))],
-          fill: [upper.a, upper.b, lower.b, lower.a],
-          anchors: [
-            pt(candles, h0.idx, h0.price),
-            pt(candles, h1.idx, h1.price),
-            pt(candles, l0.idx, l0.price),
-            pt(candles, l1.idx, l1.price),
-          ],
-          label: bullish ? "Bull flag" : "Bear flag",
-          levels: levelsOf(entry, sl, tp),
-        },
-      };
+      best = painted;
     }
   }
   return best;
 }
 
-function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): Fit | null {
-  const n = candles.length;
-  const recent = pivots.filter((p) => p.idx >= n - flagLookbackBars(tf));
-  const highs = recent.filter((p) => p.kind === "H");
-  const lows = recent.filter((p) => p.kind === "L");
-  if (highs.length < 3 || lows.length < 3) return fitRightEdgeFlag(candles, true, tf);
+function fitBearFlag(candles: HyperliquidCandle[], _pivots: Pivot[], tf = "5m"): Fit | null {
+  return fitLiferFlag(candles, false, tf);
+}
 
-  let chosen: FlagPick | null = null;
-  let bestScore = -1;
-
-  for (let i = highs.length - 1; i >= 0; i--) {
-    const poleHigh = highs[i]!;
-    const flagLen = n - 1 - poleHigh.idx;
-    if (flagLen < 8 || flagLen > maxFlagBars(tf)) continue;
-    const poleLows = lows.filter(
-      (l) => l.idx < poleHigh.idx && poleHigh.idx - l.idx <= maxPoleBars(tf) && poleHigh.idx - l.idx >= 3,
-    );
-    if (poleLows.length === 0) continue;
-    const poleLow = poleLows.reduce((a, b) => (a.price <= b.price ? a : b));
-    const flagLows = lows.filter((l) => l.idx > poleHigh.idx);
-    const flagHighs = highs.filter((h) => h.idx >= poleHigh.idx && h.idx < n - 1);
-    if (flagLows.length < 2 || flagHighs.length < 2) continue;
-    const l1 = flagLows[flagLows.length - 1]!;
-    const l0 = flagLows[0]!;
-    const h0 = flagHighs[0]!;
-    const h1 = flagHighs[flagHighs.length - 1]!;
-    if (h1.idx < n - 18) continue;
-    const poleH = poleHigh.price - poleLow.price;
-    if (poleH <= 0) continue;
-    if ((poleH / poleLow.price) * 100 < minPolePct(tf)) continue;
-    if (h1.price > poleHigh.price * 1.006) continue;
-    const retr = (poleHigh.price - Math.min(...flagLows.map((l) => l.price))) / poleH;
-    if (retr < 0.12 || retr > 0.62) continue;
-    if (l1.price >= h1.price) continue;
-    const score = (poleH / poleLow.price) * 100 + flagLen * 0.12;
-    if (score <= bestScore) continue;
-    bestScore = score;
-    chosen = { poleHigh, poleLow, h0, h1, l0, l1, poleH };
-  }
-  if (!chosen) return fitRightEdgeFlag(candles, true, tf);
-  return sketchFlagFit(candles, chosen, true, tf);
+function fitBullFlag(candles: HyperliquidCandle[], _pivots: Pivot[], tf = "5m"): Fit | null {
+  return fitLiferFlag(candles, true, tf);
 }
 
 function precedingImpulse(

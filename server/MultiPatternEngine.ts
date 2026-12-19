@@ -134,6 +134,12 @@ export function gatherMultiPatternCandidates(
     if (!flagAgreesWithTrendContext(p, sma, candles)) return;
     const refined = refineWithTextbook(candles, p, timeframe);
     const use = refined ?? p;
+    const isFlag =
+      p.name === "bull_flag" ||
+      p.name === "bear_flag" ||
+      p.name === "bullish_pennant" ||
+      p.name === "bearish_pennant";
+    if (isFlag && !refined) return;
     const reversal =
       p.name === "head_and_shoulders" ||
       p.name === "inverse_head_and_shoulders" ||

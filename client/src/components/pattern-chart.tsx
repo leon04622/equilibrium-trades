@@ -1424,6 +1424,8 @@ function PatternChartComponent({
       slPrice,
       nativeTpslOverride.tp,
       nativeTpslOverride.sl,
+      ...(activeSignal?.sketch?.levels ?? []).map((l) => l.price),
+      ...tfPatternSignals.flatMap((s) => (s.sketch?.levels ?? []).map((l) => l.price)),
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
     series.applyOptions({
       autoscaleInfoProvider: (original) => {
@@ -1442,7 +1444,7 @@ function PatternChartComponent({
         };
       },
     });
-  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion]);
+  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion, activeSignal, tfPatternSignals]);
 
   const outlineSignals = useMemo(() => {
     const forming = tfPatternSignals.filter((s) => s.patternStatus === "forming");
