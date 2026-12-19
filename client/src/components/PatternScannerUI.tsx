@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { RefreshCw, Activity, Search, X } from "lucide-react";
+import { RefreshCw, Activity, Search, X, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,11 @@ import {
   type PatternScanSource,
 } from "@/components/PatternResults";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  loadMarketFavorites,
+  subscribeMarketFavorites,
+  toggleMarketFavorite,
+} from "@/lib/market-favorites";
 
 export type { PatternSignal };
 
@@ -45,12 +50,15 @@ const SCANNER_SESSION_KEY = "eq_pattern_scanner_session_v1";
 
 type ScannerTfSelection = "all" | ScanTimeframe;
 type ScannerResultTab = "all" | "forming" | "developed";
+type AssetDirTab = "all" | "favorites";
 
 type ScannerSessionState = {
   selectedTimeframe: ScannerTfSelection;
   selectedMarketLabels: string[];
   searchInput: string;
   activeTab: ScannerResultTab;
+  assetDirTab: AssetDirTab;
+  scanFavoritesOnly: boolean;
   scrollTop: number;
 };
 
@@ -71,8 +79,18 @@ function readScannerSession(): ScannerSessionState | null {
       parsed.activeTab === "all" || parsed.activeTab === "forming" || parsed.activeTab === "developed"
         ? parsed.activeTab
         : "all";
+    const assetDirTab = parsed.assetDirTab === "favorites" ? "favorites" : "all";
+    const scanFavoritesOnly = parsed.scanFavoritesOnly === true;
     const scrollTop = typeof parsed.scrollTop === "number" && Number.isFinite(parsed.scrollTop) ? parsed.scrollTop : 0;
-    return { selectedTimeframe, selectedMarketLabels, searchInput, activeTab, scrollTop };
+    return {
+      selectedTimeframe,
+      selectedMarketLabels,
+      searchInput,
+      activeTab,
+      assetDirTab,
+      scanFavoritesOnly,
+      scrollTop,
+    };
   } catch {
     return null;
   }
@@ -166,6 +184,10 @@ export function PatternScannerUI() {
   const [isSavingSet, setIsSavingSet] = useState(false);
   const [isApplyingSavedSet, setIsApplyingSavedSet] = useState(false);
   const [activeTab, setActiveTab] = useState<ScannerResultTab>(initialSession?.activeTab ?? "all");
+  const [assetDirTab, setAssetDirTab] = useState<AssetDirTab>(initialSession?.assetDirTab ?? "all");
+  const [scanFavoritesOnly, setScanFavoritesOnly] = useState(initialSession?.scanFavoritesOnly ?? false);
+  const [assetFilter, setAssetFilter] = useState("");
+  const [favorites, setFavorites] = useState<Set<string>>(loadMarketFavorites);
 
   const marketsQuery = useQuery<ScannerMarketsPayload>({
     queryKey: ["/api/scanner/markets"],
@@ -197,16 +219,26 @@ export function PatternScannerUI() {
   const savedSetCoinCount = savedSetQuery.data?.allMarkets
     ? 0
     : (savedSetQuery.data?.coins.length ?? 0);
+  const favoriteCoins = useMemo(
+    () => tickers.filter((coin) => favorites.has(coin)),
+    [tickers, favorites],
+  );
   const searchTerms = useMemo(
     () => [...selectedMarketLabels, searchInput.trim()].filter(Boolean),
     [selectedMarketLabels, searchInput],
   );
   const matchedScanCoins = useMemo(() => {
+    if (scanFavoritesOnly && favorites.size > 0 && searchTerms.length === 0) {
+      return favoriteCoins.length > 0 ? favoriteCoins : [...favorites];
+    }
     if (searchTerms.length === 0) return [];
+    const pool = scanFavoritesOnly && favorites.size > 0
+      ? (favoriteCoins.length > 0 ? favoriteCoins : [...favorites])
+      : tickers;
     const out = new Set<string>();
     for (const term of searchTerms) {
       const norm = normalizeScanText(term);
-      for (const coin of tickers) {
+      for (const coin of pool) {
         const label = displayByCoin?.[coin] || coin;
         const rawNorm = normalizeScanText(coin);
         const labelNorm = normalizeScanText(label);
@@ -221,9 +253,9 @@ export function PatternScannerUI() {
       }
     }
     return [...out];
-  }, [searchTerms, tickers, displayByCoin]);
+  }, [searchTerms, tickers, displayByCoin, scanFavoritesOnly, favoriteCoins, favorites]);
   const scopedCoinsParam = matchedScanCoins.join(",");
-  const usingSearchScope = searchTerms.length > 0;
+  const usingSearchScope = searchTerms.length > 0 || (scanFavoritesOnly && favorites.size > 0);
   const noSearchMatches = usingSearchScope && matchedScanCoins.length === 0;
   const effectiveUniverseCount = usingSearchScope ? matchedScanCoins.length : universeCount;
   const autocompleteOptions = useMemo(() => {
@@ -263,6 +295,32 @@ export function PatternScannerUI() {
     if (matchedScanCoins.length === 0) return [];
     return matchedScanCoins;
   }, [matchedScanCoins]);
+
+  const assetCatalog = useMemo(() => {
+    const fragment = normalizeScanText(assetFilter);
+    const rows = tickers.map((coin) => {
+      const label = buildScannerMarketLabel(coin, displayByCoin);
+      return {
+        coin,
+        label,
+        isSpot: coin.startsWith("@"),
+        starred: favorites.has(coin),
+      };
+    });
+    const filtered = rows.filter((row) => {
+      if (assetDirTab === "favorites" && !row.starred) return false;
+      if (!fragment) return true;
+      return (
+        normalizeScanText(row.coin).includes(fragment) ||
+        normalizeScanText(row.label).includes(fragment)
+      );
+    });
+    filtered.sort((a, b) => {
+      if (assetDirTab === "all" && a.starred !== b.starred) return a.starred ? -1 : 1;
+      return a.label.localeCompare(b.label);
+    });
+    return filtered;
+  }, [tickers, displayByCoin, favorites, assetFilter, assetDirTab]);
 
   const fastTfParam = useMemo(() => {
     if (selectedTimeframe === "all") {
@@ -397,15 +455,19 @@ export function PatternScannerUI() {
     return () => window.cancelAnimationFrame(id);
   }, [initialSession?.scrollTop]);
 
+  useEffect(() => subscribeMarketFavorites(setFavorites), []);
+
   useEffect(() => {
     writeScannerSession({
       selectedTimeframe,
       selectedMarketLabels,
       searchInput,
       activeTab,
+      assetDirTab,
+      scanFavoritesOnly,
       scrollTop: rootRef.current?.scrollTop ?? 0,
     });
-  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab]);
+  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, assetDirTab, scanFavoritesOnly]);
 
   useEffect(() => {
     const node = rootRef.current;
@@ -416,12 +478,14 @@ export function PatternScannerUI() {
         selectedMarketLabels,
         searchInput,
         activeTab,
+        assetDirTab,
+        scanFavoritesOnly,
         scrollTop: node.scrollTop,
       });
     };
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => node.removeEventListener("scroll", onScroll);
-  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab]);
+  }, [selectedTimeframe, selectedMarketLabels, searchInput, activeTab, assetDirTab, scanFavoritesOnly]);
 
   function applySearchSelection(label: string) {
     setSelectedMarketLabels((prev) => {
@@ -432,6 +496,10 @@ export function PatternScannerUI() {
     });
     setSearchInput("");
     setSearchOpen(false);
+  }
+
+  function starAsset(coin: string) {
+    setFavorites(toggleMarketFavorite(coin));
   }
 
   function removeSelectedMarket(label: string) {
@@ -576,6 +644,7 @@ export function PatternScannerUI() {
       <div className="flex flex-wrap items-center gap-2 text-[10px] md:text-xs">
         <div className="rounded-full border bg-card/40 px-3 py-1.5 text-muted-foreground">
           Universe: <strong className="text-foreground">{effectiveUniverseCount ?? "..."}</strong> markets
+          {scanFavoritesOnly ? " (favorites)" : null}
         </div>
         <div className="rounded-full border bg-card/40 px-3 py-1.5 text-muted-foreground">
           Mode: <strong className="text-foreground">{selectedTimeframe === "all" ? "All timeframes" : selectedTimeframe}</strong>
@@ -698,7 +767,7 @@ export function PatternScannerUI() {
           ) : null}
         </div>
         <p className="text-[10px] md:text-xs text-muted-foreground">
-          Leave blank to scan the whole universe. Pick one or more markets to scope the scan instantly.
+          Leave blank to scan the whole universe, or star markets below and scan favorites.
         </p>
         {usingSearchScope ? (
           <p className="text-[10px] md:text-xs text-muted-foreground">
@@ -718,6 +787,108 @@ export function PatternScannerUI() {
             )}
           </p>
         ) : null}
+      </div>
+
+      <div className="space-y-2 rounded-lg border bg-card/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[10px] md:text-xs text-muted-foreground font-medium uppercase tracking-wide">
+            All assets
+          </p>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] md:text-xs text-muted-foreground">
+              {favorites.size} favorite{favorites.size === 1 ? "" : "s"}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant={scanFavoritesOnly ? "secondary" : "outline"}
+              className="h-7 px-2 text-xs"
+              onClick={() => setScanFavoritesOnly((v) => !v)}
+              disabled={favorites.size === 0}
+              data-testid="button-scan-favorites"
+            >
+              {scanFavoritesOnly ? "Scanning favorites" : "Scan favorites"}
+            </Button>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 border-b border-border">
+          {([
+            { id: "all" as const, label: `All (${tickers.length || "…"})` },
+            { id: "favorites" as const, label: `Favorites (${favorites.size})` },
+          ]).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setAssetDirTab(tab.id)}
+              className={cn(
+                "px-3 py-1.5 text-xs font-medium border-b-2 transition-colors",
+                assetDirTab === tab.id
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative max-w-xl">
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={assetFilter}
+            onChange={(e) => setAssetFilter(e.target.value)}
+            placeholder="Filter the full market list…"
+            className="h-8 pl-9 text-sm"
+            data-testid="input-asset-directory"
+          />
+        </div>
+        <div className="max-h-[min(420px,50vh)] overflow-y-auto rounded-md border bg-background/60">
+          {marketsQuery.isLoading ? (
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">Loading markets…</p>
+          ) : assetCatalog.length === 0 ? (
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+              {assetDirTab === "favorites"
+                ? "Star markets you use most. They stay here and in the trade picker."
+                : "No markets matched that filter."}
+            </p>
+          ) : (
+            assetCatalog.map((row) => (
+              <div
+                key={row.coin}
+                className="flex items-center gap-2 border-b border-border/40 px-2 py-1.5 last:border-b-0 hover:bg-accent/40"
+              >
+                <button
+                  type="button"
+                  className={cn(
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-md",
+                    row.starred ? "text-yellow-400" : "text-muted-foreground/35 hover:text-yellow-300",
+                  )}
+                  aria-label={row.starred ? `Unfavorite ${row.label}` : `Favorite ${row.label}`}
+                  onClick={() => starAsset(row.coin)}
+                  data-testid={`star-scanner-${row.coin}`}
+                >
+                  <Star className="h-3.5 w-3.5" fill={row.starred ? "currentColor" : "none"} />
+                </button>
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                  onClick={() => applySearchSelection(row.label)}
+                >
+                  <span className="truncate text-sm font-medium">{row.label}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+                    {row.isSpot ? (
+                      <span className="rounded border border-blue-400/30 bg-blue-400/10 px-1 text-blue-400">
+                        Spot
+                      </span>
+                    ) : (
+                      <span className="rounded border px-1">Perp</span>
+                    )}
+                    <span className="font-mono">{row.coin}</span>
+                  </span>
+                </button>
+              </div>
+            ))
+          )}
+        </div>
       </div>
 
       <div className="space-y-1.5">

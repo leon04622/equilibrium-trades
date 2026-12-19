@@ -5,6 +5,11 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useTrading } from "@/lib/trading-context";
+import {
+  loadMarketFavorites,
+  saveMarketFavorites,
+  subscribeMarketFavorites,
+} from "@/lib/market-favorites";
 
 interface Ticker {
   coin: string;
@@ -30,7 +35,6 @@ type SortKey = "vol" | "oi" | "change" | "price" | "funding";
 type SortDir = "desc" | "asc";
 type Category = "all" | "perps" | "spot" | "trending" | "favorites";
 
-const FAVORITES_KEY = "hl_favorites";
 
 // Search aliases: common terms → API coin identifiers (trading always uses the coin ID, not the alias)
 const SEARCH_ALIASES: Record<string, string[]> = {
@@ -73,18 +77,6 @@ function getAliasCoins(query: string): Set<string> {
   return result;
 }
 
-function loadFavorites(): Set<string> {
-  try {
-    const raw = localStorage.getItem(FAVORITES_KEY);
-    return raw ? new Set(JSON.parse(raw)) : new Set(["BTC", "ETH", "SOL"]);
-  } catch {
-    return new Set(["BTC", "ETH", "SOL"]);
-  }
-}
-
-function saveFavorites(favs: Set<string>) {
-  localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(favs)));
-}
 
 function fmtPrice(p: number) {
   if (p >= 10000) return p.toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -126,7 +118,7 @@ export function SymbolSelector({ currentSymbol, onSymbolChange }: SymbolSelector
   const [category, setCategory] = useState<Category>("all");
   const [sortKey, setSortKey] = useState<SortKey>("vol");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
-  const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
+  const [favorites, setFavorites] = useState<Set<string>>(loadMarketFavorites);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -159,6 +151,8 @@ export function SymbolSelector({ currentSymbol, onSymbolChange }: SymbolSelector
     return `${t.coin}-USDC`;
   }
 
+  useEffect(() => subscribeMarketFavorites(setFavorites), []);
+
   useEffect(() => {
     function handleClick(e: MouseEvent) {
       if (
@@ -187,7 +181,7 @@ export function SymbolSelector({ currentSymbol, onSymbolChange }: SymbolSelector
       const next = new Set(prev);
       if (next.has(coin)) next.delete(coin);
       else next.add(coin);
-      saveFavorites(next);
+      saveMarketFavorites(next);
       return next;
     });
   }
