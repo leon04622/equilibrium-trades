@@ -729,6 +729,8 @@ export function getPatternStructuralBias(p: DetectedPattern): "bullish" | "beari
     case "cup_and_handle":
       return "bullish";
     case "symmetrical_triangle":
+      if (p.status !== "breakout_confirmed") return "neutral";
+      return p.takeProfit > p.entryPrice ? "bullish" : "bearish";
     default:
       return "neutral";
   }

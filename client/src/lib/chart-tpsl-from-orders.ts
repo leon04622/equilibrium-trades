@@ -1,4 +1,5 @@
 import type { HLOpenOrder, Position } from "@/lib/trading-context";
+import { sameMarketCoin } from "./utils";
 
 export type TpslOrderKind = "tp" | "sl" | "other";
 
@@ -50,6 +51,7 @@ export function ghostTpslPrices(
 }
 
 export function isVenueTpslCandidate(o: HLOpenOrder): boolean {
+  if (o.hlTpsl === "tp" || o.hlTpsl === "sl") return true;
   if (o.isTrigger === true && o.reduceOnly === true) return true;
   const ot = (o.orderType || "").toLowerCase();
   if (ot.includes("take profit") || ot === "take_profit") return true;
@@ -63,11 +65,11 @@ export function selectTpSlOrders(
   position: Position | undefined,
   openOrders: HLOpenOrder[],
 ): { tpOrder?: HLOpenOrder; slOrder?: HLOpenOrder; tpPrice: number | null; slPrice: number | null } {
-  if (!position) {
+  if (!position || !sameMarketCoin(coin, position.coin)) {
     return { tpPrice: null, slPrice: null };
   }
   const markPx = position.markPrice || position.entryPrice;
-  const coinOrders = openOrders.filter((o) => o.coin === coin && isVenueTpslCandidate(o));
+  const coinOrders = openOrders.filter((o) => sameMarketCoin(o.coin, position.coin) && isVenueTpslCandidate(o));
   let tpOrder: HLOpenOrder | undefined;
   let slOrder: HLOpenOrder | undefined;
   for (const o of coinOrders) {

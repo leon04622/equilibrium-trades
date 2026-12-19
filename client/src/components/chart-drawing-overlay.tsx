@@ -66,6 +66,7 @@ type ChartDrawingProviderProps = {
   paneRef: RefObject<HTMLDivElement | null>;
   layoutTick?: number;
   chartReadyTick?: number;
+  orderDragging?: boolean;
   children: ReactNode;
 };
 
@@ -83,6 +84,11 @@ type ChartDrawingContextValue = {
 };
 
 const ChartDrawingCtx = createContext<ChartDrawingContextValue | null>(null);
+
+/** Order overlays also run on charts without a drawing toolbar. */
+export function useChartDrawMode(): boolean {
+  return useContext(ChartDrawingCtx)?.isDrawMode ?? false;
+}
 
 function useChartDrawingCtx(): ChartDrawingContextValue {
   const v = useContext(ChartDrawingCtx);
@@ -142,6 +148,7 @@ export function ChartDrawingProvider({
   paneRef,
   layoutTick = 0,
   chartReadyTick = 0,
+  orderDragging = false,
   children,
 }: ChartDrawingProviderProps) {
   const { address } = useWallet();
@@ -362,40 +369,21 @@ export function ChartDrawingProvider({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !enabled) return;
-    const pan = tool === "select";
+    const pan = tool === "select" && !orderDragging;
     chart.applyOptions({
       handleScroll: {
-        mouseWheel: true,
+        mouseWheel: !orderDragging,
         pressedMouseMove: pan,
         horzTouchDrag: pan,
         vertTouchDrag: false,
       },
       handleScale: {
-        mouseWheel: true,
+        mouseWheel: !orderDragging,
         pinch: pan,
         axisPressedMouseMove: pan,
       },
     });
-  }, [chartRef, enabled, tool, chartReadyTick]);
-
-  /** Block TP/SL / order-line drag handles from stealing clicks while drawing. */
-  useEffect(() => {
-    const pane = paneRef.current;
-    if (!pane || !enabled) return;
-    const block = tool !== "select";
-    pane.querySelectorAll<SVGElement>("[data-tpsl-kind]").forEach((node) => {
-      node.style.pointerEvents = block ? "none" : "auto";
-    });
-    const apex = pane.querySelector<SVGElement>("[data-testid='apex-sovereign-order-layer']");
-    if (apex) apex.style.pointerEvents = block ? "none" : "auto";
-    pane.querySelectorAll<HTMLElement>("[data-testid^='drag-handle-']").forEach((node) => {
-      node.style.pointerEvents = block ? "none" : "auto";
-    });
-    const orderLines = pane.querySelector<HTMLElement>("[data-testid='chart-order-lines']");
-    if (orderLines) {
-      orderLines.style.pointerEvents = block ? "none" : "none";
-    }
-  }, [paneRef, enabled, tool, layoutTick]);
+  }, [chartRef, enabled, tool, chartReadyTick, orderDragging]);
 
   useEffect(() => {
     const pane = paneRef.current;

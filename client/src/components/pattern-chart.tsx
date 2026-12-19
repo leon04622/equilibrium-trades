@@ -29,10 +29,10 @@ import {
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
-import type { PatternSketch } from "@shared/pattern-sketch";
-import { cn, sameMarketCoin } from "@/lib/utils";
-import { ApexSovereign } from "@/components/apex-sovereign";
-import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
+import { formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
+import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
+import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { PremiumFeatureLock } from "@/components/premium-feature-lock";
 import { loadCachedCandles, saveCachedCandles } from "@/lib/chart-candle-storage";
 import { chartCandlePollMs } from "@/lib/chart-candle-poll";
@@ -283,41 +283,10 @@ function getPatternStatusPresentation(status: EducationalPatternSignal["patternS
   if (status === "forming") {
     return { label: "Forming", className: "bg-amber-500/80 text-white" };
   }
+  if (status === "breakout_watch") {
+    return { label: "Awaiting close", className: "bg-amber-800 text-white" };
+  }
   return { label: "Developed", className: "bg-blue-500/80 text-white" };
-}
-
-function buildLiveSmmaReason(
-  signal: EducationalPatternSignal,
-  smaStatus: { sma21: number; sma200: number; isBullish: boolean } | null,
-  livePrice: number | null,
-): string {
-  if (!smaStatus || livePrice == null || !Number.isFinite(livePrice)) {
-    return signal.maFilterReason;
-  }
-
-  if (signal.bias === "bullish") {
-    const aligned = livePrice > smaStatus.sma21 && livePrice > smaStatus.sma200;
-    return aligned
-      ? "Live USDT context aligns: price is above Binance USDT 21/200 SMA."
-      : "Live USDT context is mixed: bullish geometry is present, but price is not above both USDT SMAs.";
-  }
-  if (signal.bias === "bearish") {
-    const aligned = livePrice < smaStatus.sma21 && livePrice < smaStatus.sma200;
-    return aligned
-      ? "Live USDT context aligns: price is below Binance USDT 21/200 SMA."
-      : "Live USDT context is mixed: bearish geometry is present, but price is not below both USDT SMAs.";
-  }
-  return "Live USDT context is neutral: use the Binance USDT 21/200 SMA and higher timeframe for direction.";
-}
-
-function normalizePatternCoinKey(value: string): string {
-  return value
-    .replace(/^@/, "")
-    .replace(/^BINANCE:/i, "")
-    .replace(/USDT$/i, "")
-    .replace(/-PERP$/i, "")
-    .trim()
-    .toUpperCase();
 }
 
 function patternScanAuthHeaders(wallet: string | null | undefined): HeadersInit {
@@ -332,12 +301,11 @@ function listSignalsForChart(
   interval: string,
 ): EducationalPatternSignal[] {
   if (!signals?.length) return [];
-  const coinKey = normalizePatternCoinKey(coin);
   const intervalKey = interval.trim();
   return signals
     .filter(
       (signal) =>
-        normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
+        sameMarketCoin(signal.coin, coin) && signal.timeframe === intervalKey,
     )
     .sort((a, b) => {
       const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
@@ -365,6 +333,8 @@ function selectBestSignal(
   if (matches.length === 0) return null;
 
   return [...matches].sort((a, b) => {
+    const trendDiff = Number(!!a.counterTrend) - Number(!!b.counterTrend);
+    if (trendDiff !== 0) return trendDiff;
     const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
     if (statusDiff !== 0) return statusDiff;
     const classicDiff = classicPatternRank(b.patternName) - classicPatternRank(a.patternName);
@@ -448,7 +418,8 @@ function PatternChartComponent({
   const { address } = useWallet();
   const { positions, openOrders } = useTrading();
   const queryClient = useQueryClient();
-  const coin = symbol.replace("USDT", "").replace("BINANCE:", "");
+  const coin = chartMarketSymbol(symbol);
+  const chartPosition = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
 
   // After the visible chart is loaded, quietly cache nearby TFs (not all 9 at once — that stalled first paint).
   useEffect(() => {
@@ -716,7 +687,7 @@ function PatternChartComponent({
     document.addEventListener("pointercancel", onUp);
   }, [weights]);
 
-    // ── SMA status: USDT SMMA 21/200 only (Crypto Lifer) ──
+  // Binance USDT simple 21/200 SMA only.
   useEffect(() => {
     if (!usdtStrategyLive || !usdtCandles || usdtCandles.length < 21) {
       setSmaStatus(null);
@@ -754,30 +725,24 @@ function PatternChartComponent({
     });
   }, [signals, coin, interval, tfPatternSignals]);
 
-  const liveChartPrice = useMemo(() => {
-    if (displayCandles.length > 0) {
-      return parsePrice(displayCandles[displayCandles.length - 1]!.c);
-    }
-    if (activeSignal) return activeSignal.currentPrice;
-    if (Number.isFinite(currentPrice)) return currentPrice;
-    return null;
-  }, [displayCandles, activeSignal, currentPrice, parsePrice]);
-
   useEffect(() => {
     const chart = mainChartRef.current;
-    if (!chart) return;
+    if (!chart || drawingEnabled) return;
     chart.applyOptions({
       handleScroll: {
-        mouseWheel: true,
+        mouseWheel: !tpslDragging,
         pressedMouseMove: !tpslDragging,
         horzTouchDrag: !tpslDragging,
         vertTouchDrag: false,
       },
+      handleScale: { mouseWheel: !tpslDragging, pinch: !tpslDragging, axisPressedMouseMove: !tpslDragging },
     });
-  }, [tpslDragging]);
+  }, [tpslDragging, drawingEnabled, chartVersion]);
 
   const activeSignalStatus = activeSignal ? getPatternStatusPresentation(activeSignal.patternStatus) : null;
-  const liveSmmaReason = activeSignal ? buildLiveSmmaReason(activeSignal, smaStatus, liveChartPrice) : "";
+  const liveSmmaReason = smaStatus && usdtStrategyLive
+    ? patternTrendContext(smaStatus.sma21, smaStatus.sma200, displayCandles.at(-1)).label
+    : activeSignal?.maFilterReason;
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
   const smmaLabel = smaStatus ? "USDT SMA 21/200 (Binance · Crypto Lifer)" : "USDT scanner snapshot";
@@ -886,6 +851,7 @@ function PatternChartComponent({
         if (mainChartRef.current || rsiChartRef.current || stochChartRef.current) {
           try { chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); } catch (_) {}
           syncVisiblePriceRange();
+          scheduleLayoutTick();
         }
       });
       ro.observe(el);
@@ -894,6 +860,16 @@ function PatternChartComponent({
     };
     const r1 = obs(mainContainerRef.current!, mainChart);
     const cleanups: (() => void)[] = [];
+    const container = mainContainerRef.current!;
+    const onScaleDrag = (e: PointerEvent) => {
+      if (e.buttons) scheduleLayoutTick();
+    };
+    container.addEventListener("pointermove", onScaleDrag);
+    container.addEventListener("wheel", scheduleLayoutTick, { passive: true });
+    cleanups.push(() => {
+      container.removeEventListener("pointermove", onScaleDrag);
+      container.removeEventListener("wheel", scheduleLayoutTick);
+    });
 
     syncVisiblePriceRange();
     const onTimeScaleChange = () => {
@@ -1097,7 +1073,7 @@ function PatternChartComponent({
     [],
   );
 
-  // ── Data update — smart setData vs update(); SMMA computed in Web Worker (same formula) ──
+  // ── Data update — smart setData vs update(); SMA computed in Web Worker ──
   useEffect(() => {
     if (!displayCandles || displayCandles.length === 0) return;
     if (!candleSeriesRef.current || !mainChartRef.current) return;
@@ -1402,19 +1378,18 @@ function PatternChartComponent({
     Math.abs(a - b) <= Math.max(1e-12, Math.abs(b) * 1e-9);
 
   useEffect(() => {
-    const position = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
-    if (!position) {
+    if (!chartPosition) {
       setNativeTpslOverride({ tp: null, sl: null });
       return;
     }
-    const { tpPrice, slPrice } = selectTpSlOrders(coin, position, openOrders);
+    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, openOrders);
     setNativeTpslOverride((o) => {
       const nextTp = o.tp != null && tpPrice != null && tpslPriceSynced(o.tp, tpPrice) ? null : o.tp;
       const nextSl = o.sl != null && slPrice != null && tpslPriceSynced(o.sl, slPrice) ? null : o.sl;
       if (nextTp === o.tp && nextSl === o.sl) return o;
       return { tp: nextTp, sl: nextSl };
     });
-  }, [coin, positions, openOrders]);
+  }, [coin, chartPosition, openOrders]);
 
   // A previous selection may still be in state for a render after a TF change.
   // Draw and scale only the current Binance scan, including developing and broken patterns.
@@ -1440,12 +1415,17 @@ function PatternChartComponent({
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
-    const position = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
-    const { tpPrice, slPrice } = selectTpSlOrders(coin, position, openOrders);
+    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, openOrders);
+    const ghosts = chartPosition && ghostTpslPrices(
+      chartPosition.entryPrice, chartPosition.markPrice, chartPosition.side === "long",
+      (nativeTpslOverride.tp ?? tpPrice) != null, (nativeTpslOverride.sl ?? slPrice) != null,
+    );
     const selectedSketch = outlineSignals.find((s) => s.id === activeSignal?.id)?.sketch;
     const extras = [
-      position?.entryPrice,
-      position?.liquidationPrice,
+      chartPosition?.entryPrice,
+      chartPosition?.liquidationPrice,
+      ghosts?.ghostTp,
+      ghosts?.ghostSl,
       tpPrice,
       slPrice,
       nativeTpslOverride.tp,
@@ -1469,7 +1449,10 @@ function PatternChartComponent({
         };
       },
     });
-  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
+    // Autoscaling can move a draggable hit band without a time-range event.
+    const frame = requestAnimationFrame(() => setChartLayoutTick((tick) => tick + 1));
+    return () => cancelAnimationFrame(frame);
+  }, [coin, chartPosition, openOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {
     setNativeTpslOverride((o) => ({ ...o, [kind]: price }));
@@ -1500,6 +1483,7 @@ function PatternChartComponent({
         {drawingEnabled ? (
           <ChartDrawingProvider
             enabled={drawingEnabled}
+            orderDragging={tpslDragging}
             coin={coin}
             interval={interval}
             chartRef={mainChartRef}
@@ -1548,6 +1532,7 @@ function PatternChartComponent({
                     layoutTick={chartLayoutTick}
                     chartReadyTick={chartVersion}
                     dimmed={s.id !== activeSignal?.id}
+                    orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
                   />
                 ))}
                 <ChartDrawingInteractionLayer />
@@ -1626,6 +1611,7 @@ function PatternChartComponent({
                 layoutTick={chartLayoutTick}
                 chartReadyTick={chartVersion}
                 dimmed={s.id !== activeSignal?.id}
+                orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
               />
             ))}
             <ChartCandleCountdown
@@ -1684,7 +1670,7 @@ function PatternChartComponent({
           ) : null}
         </div>
 
-        {/* SMMA legend — USDT only (Crypto Lifer) */}
+        {/* SMA legend — USDT only (Crypto Lifer) */}
         <div className="absolute top-1 right-8 z-10 pointer-events-none flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="inline-block w-4 h-0.5 bg-white" />
@@ -1719,7 +1705,7 @@ function PatternChartComponent({
         ) : patternScanEnabled && activeSignal ? (
           <Card
             className={cn(
-              "absolute top-2 p-3 bg-[#1a2035]/95 backdrop-blur-sm border border-primary/30 shadow-xl max-w-[min(92vw,280px)] z-40 pointer-events-auto",
+              "absolute top-2 p-3 bg-[#1a2035]/95 backdrop-blur-sm border border-primary/30 shadow-xl max-w-[min(92vw,280px)] z-40 pointer-events-none",
               patternOverlayLeft,
             )}
             data-testid="chart-pattern-insight"
@@ -1767,48 +1753,42 @@ function PatternChartComponent({
                 })}
               </div>
             ) : null}
-            {tfPatternSignals.some((s) => s.patternStatus === "forming") ? (
-              <p className="text-[8px] text-amber-200/80 mb-2 leading-snug">
-                Forming is listed first — that is the window to plan the trade. Developed means the break already happened.
-              </p>
-            ) : null}
-
             {/* Tradeable badge */}
               <div className={`rounded px-2 py-1 mb-2 ${activeSignal.patternStatus === "forming" ? "bg-amber-900/40 border border-amber-700/50" : activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
               <p className={`text-[10px] font-semibold ${activeSignal.patternStatus === "forming" ? "text-amber-200" : activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>
-                {activeSignal.patternStatus === "forming"
+                {!activeSignal.sketch
+                  ? "Trend context only — no pattern entry"
+                  : activeSignal.patternStatus === "forming"
                   ? "Forming — mark trigger & invalidation, wait for the close"
                   : activeSignal.patternStatus === "breakout_watch"
                     ? "Testing the trigger — wait for a decisive close"
-                  : activeSignal.tradeable
-                  ? "Developed — context only, late to chase"
-                  : "⚠ Context note — review SMMA copy on card"}
+                  : "Developed — break confirmed, don't chase"}
               </p>
             </div>
 
             {/* MA filter reason */}
-            <p className="text-[9px] text-[#8c9ab5] mb-2 leading-relaxed">{liveSmmaReason}</p>
+            <p className="text-[11px] text-[#c4cde0] mb-2 leading-snug">{liveSmmaReason}</p>
 
-            {/* SMMA values */}
+            {/* SMA values */}
             <div className="flex gap-3 text-[9px] mb-2">
               <span className="flex items-center gap-1">
                 <span className="w-3 h-0.5 bg-white inline-block" />
                 <span className="text-[#8c9ab5]">USDT SMA 21</span>
-                <span className="font-mono text-[#e8ecf1]">{displayedSma21?.toFixed(2) ?? "N/A"}</span>
+                <span className="font-mono text-[#e8ecf1]">{displayedSma21 == null ? "N/A" : formatPatternPrice(displayedSma21)}</span>
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-3 h-0.5 inline-block" style={{ background: "#f5e642" }} />
                 <span className="text-[#8c9ab5]">USDT SMA 200</span>
-                <span className="font-mono text-[#e8ecf1]">{displayedSma200?.toFixed(2) ?? "N/A"}</span>
+                <span className="font-mono text-[#e8ecf1]">{displayedSma200 == null ? "N/A" : formatPatternPrice(displayedSma200)}</span>
               </span>
             </div>
             <p className="text-[8px] text-[#6b7a99] mb-2">{smmaLabel}</p>
 
             {/* Educational note */}
             <div className="border-t border-[#2a3249] pt-1.5 space-y-1.5">
-              <p className="text-[9px] text-[#6b7a99] leading-relaxed">{activeSignal.educationalNote}</p>
+              <p className="text-[11px] text-[#b2b5be] leading-snug">{activeSignal.educationalNote}</p>
               {activeSignal.whatToWatch ? (
-                <p className="text-[9px] text-amber-200/90 leading-relaxed">
+                <p className="text-[11px] text-amber-200/90 leading-snug">
                   <span className="font-semibold text-amber-400">Next: </span>
                   {activeSignal.whatToWatch}
                 </p>

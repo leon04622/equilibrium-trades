@@ -84,7 +84,7 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
       case "developed":
         return <Badge className="bg-blue-500/80 text-white">Developed</Badge>;
       case "breakout_watch":
-        return <Badge className="bg-blue-500/80 text-white">Developed</Badge>;
+        return <Badge className="bg-amber-800 text-white">Awaiting close</Badge>;
     }
   };
 
@@ -156,7 +156,8 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
           </div>
         </div>
 
-        <p className="text-xs text-muted-foreground line-clamp-3">{signal.educationalNote}</p>
+        <p className="text-xs text-muted-foreground">{signal.educationalNote}</p>
+        {signal.whatToWatch && <p className="text-xs">{signal.whatToWatch}</p>}
       </CardContent>
     </Card>
   );

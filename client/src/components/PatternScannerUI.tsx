@@ -516,10 +516,10 @@ export function PatternScannerUI() {
   }
 
   const tabRows = useMemo(() => {
-    const formingSignals = signals.filter((s) => s.patternStatus === "forming");
-    const developedSignals = signals.filter(
-      (s) => s.patternStatus === "developed" || s.patternStatus === "breakout_watch",
+    const formingSignals = signals.filter(
+      (s) => s.patternStatus === "forming" || s.patternStatus === "breakout_watch",
     );
+    const developedSignals = signals.filter((s) => s.patternStatus === "developed");
     return {
       all: signals,
       formingSignals,

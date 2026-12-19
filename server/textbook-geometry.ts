@@ -135,13 +135,25 @@ function measuredFit(
   return { sketch, entry, stopLoss, takeProfit, confidence };
 }
 
+function boundaryAt(rail: PatternSketchLine, time: number): number {
+  const { a, b } = rail;
+  if (b.time <= a.time) return b.price;
+  return b.price + (b.price - a.price) * (time - b.time) / (b.time - a.time);
+}
+
 /** Try older pairs as well as the last two pivots: the last two can be
  * micro-swings inside a much larger channel. Prefer the widest valid span. */
-function fitChannel(candles: HyperliquidCandle[], pivots: Pivot[], kind: ChannelKind): Fit | null {
+function fitChannel(
+  candles: HyperliquidCandle[],
+  pivots: Pivot[],
+  kind: ChannelKind,
+  closed: HyperliquidCandle,
+): Fit | null {
   const end = candles.length - 1;
   const recent = pivots.filter((p) => p.idx >= end - 56);
   const right = recent.filter((p) => p.idx >= end - 14).reverse();
   const typical = medianRange(candles);
+  let newlyFormed: Fit | null = null;
   for (let i = 0; i < recent.length - 3; i++) {
     const first = recent[i]!;
     if (end - first.idx < 14) break;
@@ -153,20 +165,34 @@ function fitChannel(candles: HyperliquidCandle[], pivots: Pivot[], kind: Channel
         if (h1.kind !== "H" || h1.idx <= second.idx) continue;
         for (const l1 of right) {
           if (l1.kind !== "L" || l1.idx <= second.idx) continue;
+          // A final touch can complete a new channel, but must not redraw
+          // an established rail through the breakout or its live retest.
+          const freshTouch = Math.max(h1.idx, l1.idx) >= end - 1;
+          if (freshTouch && newlyFormed) continue;
           const sketch = sketchConvergence(candles, [h0, h1], [l0, l1], kind, typical);
           if (!sketch) continue;
           const [upper, lower] = sketch.lines;
           const height = upper!.a.price - lower!.a.price;
-          const up = kind !== "descending" && kind !== "rising";
+          let up = kind !== "descending" && kind !== "rising";
+          if (kind === "symmetrical") {
+            // An open retest must not flip a confirmed downside break back to bullish.
+            const time = candleUnixSec(closed);
+            const close = Number(closed.c);
+            if (close < boundaryAt(lower!, time)) up = false;
+            else if (close <= boundaryAt(upper!, time)) up = Number(candles[end]!.c) >= lower!.b.price;
+          }
           const entry = up ? upper!.b.price : lower!.b.price;
           const sl = up ? Math.min(lower!.a.price, lower!.b.price) * 0.998
                         : Math.max(upper!.a.price, upper!.b.price) * 1.002;
-          return measuredFit(candles, sketch, entry, sl, entry + (up ? height : -height), 66);
+          const fit = measuredFit(candles, sketch, entry, sl, entry + (up ? height : -height), 66);
+          if (!fit) continue;
+          if (!freshTouch) return fit;
+          newlyFormed = fit;
         }
       }
     }
   }
-  return null;
+  return newlyFormed;
 }
 
 /** Reversal structures need an approach from the opposite side, not the
@@ -260,23 +286,55 @@ const DISPLAY: Partial<Record<PatternName, string>> = {
   double_bottom: "Double Bottom",
 };
 
+/** Binance's last kline normally represents a still-open bar. Its running
+ * price can test the trigger, but only a completed close can confirm it. */
+function breakoutStatus(
+  fit: Fit,
+  latest: HyperliquidCandle,
+  closed: HyperliquidCandle,
+): DetectedPattern["status"] {
+  const sign = fit.takeProfit > fit.entry ? 1 : -1;
+  const boundary = fit.sketch.lines.find((l) =>
+    (l.role === "channel" || l.role === "neck") && l.b.price === fit.entry);
+  const time = candleUnixSec(closed);
+  const entry = boundary ? boundaryAt(boundary, time) : fit.entry;
+  if (sign * (Number(closed.c) - entry) > 0) {
+    // For a sloping boundary the price on the closed candle is the trigger.
+    // Keep the measured move, labels and scanner prices tied to that point.
+    const arrow = fit.sketch.lines.find((l) => l.role === "target");
+    if (arrow && closed !== latest) {
+      fit.takeProfit += entry - fit.entry;
+      fit.entry = entry;
+      arrow.a = { time, price: entry };
+      arrow.b.price = fit.takeProfit;
+      for (const level of fit.sketch.levels ?? []) {
+        if (level.role === "entry") level.price = entry;
+        if (level.role === "tp") level.price = fit.takeProfit;
+      }
+    }
+    return "breakout_confirmed";
+  }
+  return sign * (Number(latest.c) - fit.entry) > 0 ? "breakout_pending" : "forming";
+}
+
 /** Fit once per name, including for secondary detectors and all lifecycle stages. */
-export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: string): DetectedPattern[] {
+export function detectTextbookPatterns(
+  candles: HyperliquidCandle[],
+  timeframe: string,
+  nowMs = Date.now(),
+): DetectedPattern[] {
   const limits = WINDOWS[timeframe];
   if (!limits || candles.length < 14) return [];
   const slice = candles.slice(-limits.lookback);
   const pivots = buildZigZag(slice);
-  const currentPrice = Number(slice.at(-1)!.c);
-  const previousPrice = Number(slice.at(-2)!.c);
+  const latest = slice.at(-1)!;
+  const currentPrice = Number(latest.c);
+  const intervalSec = parseInt(timeframe, 10) * (timeframe.endsWith("m") ? 60 : timeframe.endsWith("h") ? 3600 : 86400);
+  const closed = (candleUnixSec(latest) + intervalSec) * 1000 <= nowMs ? latest : slice.at(-2)!;
   const out: DetectedPattern[] = [];
   const add = (name: PatternName, fit: Fit | null) => {
     if (!fit) return;
-    const sign = fit.takeProfit > fit.entry ? 1 : -1;
-    const flag = name === "bull_flag" || name === "bear_flag";
-    const delta = sign * (currentPrice - fit.entry) / fit.entry;
-    const confirmed = flag ? delta > 0.004 && sign * (previousPrice - fit.entry) > fit.entry * 0.004
-                           : delta > 0.0025;
-    const status = confirmed ? "breakout_confirmed" : delta > 0 ? "breakout_pending" : "forming";
+    const status = breakoutStatus(fit, latest, closed);
     out.push({
       name,
       displayName: DISPLAY[name] ?? name,
@@ -294,11 +352,11 @@ export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: 
   // often have fewer swings than a scanner tuned for reversals will return.
   add("bull_flag", fitFlag(slice, true, timeframe));
   add("bear_flag", fitFlag(slice, false, timeframe));
-  add("ascending_triangle", fitChannel(slice, pivots, "ascending"));
-  add("descending_triangle", fitChannel(slice, pivots, "descending"));
-  add("symmetrical_triangle", fitChannel(slice, pivots, "symmetrical"));
-  add("rising_wedge", fitChannel(slice, pivots, "rising"));
-  add("falling_wedge", fitChannel(slice, pivots, "falling"));
+  add("ascending_triangle", fitChannel(slice, pivots, "ascending", closed));
+  add("descending_triangle", fitChannel(slice, pivots, "descending", closed));
+  add("symmetrical_triangle", fitChannel(slice, pivots, "symmetrical", closed));
+  add("rising_wedge", fitChannel(slice, pivots, "rising", closed));
+  add("falling_wedge", fitChannel(slice, pivots, "falling", closed));
   if (supportsReversals(timeframe)) {
     add("head_and_shoulders", fitHs(slice, pivots, false));
     add("inverse_head_and_shoulders", fitHs(slice, pivots, true));

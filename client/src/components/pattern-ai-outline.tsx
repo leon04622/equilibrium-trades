@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import type { PatternSketch, PatternSketchPoint } from "@shared/pattern-sketch";
+import { formatPatternPrice, type PatternSketch, type PatternSketchPoint } from "@shared/pattern-sketch";
 import { cn } from "@/lib/utils";
 import {
   buildPatternOutlineFromCandles,
@@ -32,6 +32,7 @@ export function PatternAiOutline({
   layoutTick = 0,
   chartReadyTick = 0,
   dimmed = false,
+  orderGutter = 0,
 }: {
   sketch?: PatternSketch | null;
   patternName?: string;
@@ -42,6 +43,7 @@ export function PatternAiOutline({
   layoutTick?: number;
   chartReadyTick?: number;
   dimmed?: boolean;
+  orderGutter?: number;
 }) {
   const [paint, setPaint] = useState(0);
   const rafRef = useRef(0);
@@ -75,6 +77,8 @@ export function PatternAiOutline({
     const kick = window.setTimeout(onRange, 80);
     const kick2 = window.setTimeout(onRange, 400);
     return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
       window.clearTimeout(kick);
       window.clearTimeout(kick2);
       window.removeEventListener("resize", onRange);
@@ -157,32 +161,47 @@ export function PatternAiOutline({
     });
 
     const w = chart.timeScale().width();
-    (dimmed ? [] : sketch.levels ?? []).forEach((lvl, i) => {
-      if (lvl.role === "entry") return;
+    const labelX = Math.min(w, (paneRef.current?.clientWidth || w) - orderGutter) - 8;
+    const levels = (dimmed ? [] : sketch.levels ?? []).flatMap((lvl) => {
       const y = series.priceToCoordinate(lvl.price);
-      if (y == null || !Number.isFinite(y)) return;
-      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.88)" : "rgba(248, 113, 113, 0.88)";
+      return y == null || !Number.isFinite(y) ? [] : [{ lvl, y }];
+    }).sort((a, b) => a.y - b.y);
+    let previousLabelY = -Infinity;
+    levels.forEach(({ lvl, y }) => {
+      const color = lvl.role === "tp" ? "#34d399" : lvl.role === "sl" ? "#fb7185" : "#facc15";
+      const label = lvl.role === "entry" ? "Entry" : lvl.role === "tp" ? "TP" : "SL";
+      // Keep the line at its exact price. Move only the label when levels
+      // crowd together on a compressed price scale.
+      const labelY = Math.max(y - 6, previousLabelY + 16);
+      previousLabelY = labelY;
       nodes.push(
         <line
-          key={`lvl-${i}`}
+          key={`lvl-${lvl.role}`}
           data-role={lvl.role}
           x1={0}
           y1={y}
           x2={w}
           y2={y}
           stroke={color}
-          strokeWidth={1.25}
+          strokeWidth={1.3}
+          strokeDasharray={lvl.role === "entry" ? "6 5" : undefined}
         />,
         <text
-          key={`lvl-lbl-${i}`}
-          x={w - 10}
-          y={y - 4}
+          key={`lvl-lbl-${lvl.role}`}
+          data-level-label={lvl.role}
+          x={labelX}
+          y={labelY}
           textAnchor="end"
           fill={color}
-          fontSize={10}
+          stroke="#131722"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
+          paintOrder="stroke"
+          fontSize={12}
+          fontWeight={600}
           fontFamily="ui-sans-serif, system-ui"
         >
-          {lvl.label}
+          {label} {formatPatternPrice(lvl.price)}
         </text>,
       );
     });
@@ -208,7 +227,7 @@ export function PatternAiOutline({
     }
 
     return nodes.length > 0 ? nodes : null;
-  }, [sketch, chartRef, seriesRef, candles, layoutTick, chartReadyTick, paint, dimmed]);
+  }, [sketch, chartRef, seriesRef, paneRef, candles, layoutTick, chartReadyTick, paint, dimmed, orderGutter]);
 
   if (!sketch) return null;
 
@@ -220,6 +239,7 @@ export function PatternAiOutline({
       )}
       width="100%"
       height="100%"
+      pointerEvents="none"
       data-testid="pattern-ai-outline"
       aria-hidden
     >

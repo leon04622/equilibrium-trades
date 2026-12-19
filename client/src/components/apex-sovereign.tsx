@@ -14,8 +14,8 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { LineStyle, type IPriceLine, type ISeriesApi } from "lightweight-charts";
+import { useChartDrawMode } from "./chart-drawing-overlay";
 import { useTrading } from "@/lib/trading-context";
 import { sameMarketCoin } from "@/lib/utils";
 import { useWallet } from "@/lib/wallet-context";
@@ -40,7 +40,8 @@ const HL_TP = "#0ecb81";
 const HL_SL = "#f6465d";
 const HL_ENTRY = "#22d3ee";
 const HL_LIQ = "#ff8900";
-const HL_GUTTER = 72;
+export const ORDER_TAG_WIDTH = 116;
+const HL_GUTTER = ORDER_TAG_WIDTH;
 /** Vertical hit band (px) for TP/SL line drag — narrow so chart panning works elsewhere (HL-style). */
 const TPSL_STRIP_HALF_PX = 8;
 /** Min vertical movement before TP/SL drag activates (avoids accidental moves while panning). */
@@ -125,7 +126,8 @@ export function ApexSovereign({
   const { address: walletAddress, hyperliquidSessionReady } = useWallet();
   const { toast } = useToast();
 
-  const [portalEl, setPortalEl] = useState<HTMLElement | null>(null);
+  const drawing = useChartDrawMode();
+  const cancelGestureRef = useRef<(() => void) | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
 
   const dragKindRef = useRef<TpslSide | null>(null);
@@ -233,8 +235,6 @@ export function ApexSovereign({
 
   const positionRef = useRef(position);
   positionRef.current = position;
-  const coinRef = useRef(coin);
-  coinRef.current = coin;
   const currentPriceRef = useRef(currentPrice);
   currentPriceRef.current = currentPrice;
   const tpPriceRef = useRef(tpPrice);
@@ -267,10 +267,6 @@ export function ApexSovereign({
   ghostTpRef.current = ghostTp;
   ghostSlRef.current = ghostSl;
 
-  useLayoutEffect(() => {
-    setPortalEl(chartPaneRef.current);
-  }, [chartPaneRef, chartVersion]);
-
   useEffect(() => {
     const root = chartPaneRef.current;
     if (!root) return;
@@ -285,7 +281,7 @@ export function ApexSovereign({
   }, [chartPaneRef, chartVersion]);
 
   /** Native horizontal rules — pinned to the series price scale (pan/zoom). */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
 
@@ -339,7 +335,7 @@ export function ApexSovereign({
         }
       }
     };
-  }, [chartVersion, portalEl]);
+  }, [chartVersion, candleSeriesRef]);
 
   const applyLineVisual = useCallback(
     (
@@ -371,11 +367,11 @@ export function ApexSovereign({
       const bundle = kind === "tp" ? tpBundleRef.current : slBundleRef.current;
       if (bundle) {
         bundle.setAttribute("transform", `translate(0,${localY})`);
-        bundle.setAttribute("display", "");
+        bundle.removeAttribute("display");
         bundle.removeAttribute("opacity");
       }
       if (discEl) {
-        discEl.setAttribute("display", "");
+        discEl.removeAttribute("display");
         discEl.setAttribute("cx", String(x2 - 3));
         discEl.setAttribute("cy", "0");
         discEl.setAttribute("fill", ghost ? ghostColor : color);
@@ -383,17 +379,17 @@ export function ApexSovereign({
       }
       const priceNode = kind === "tp" ? tpPriceTextRef.current : slPriceTextRef.current;
       if (priceNode) {
+        const price = `$${Number(priceForLabel.toPrecision(7))}`;
+        let label = price;
         if (kind === "sl" && !ghost && positionRef.current) {
           const pos = positionRef.current;
           const mk = pos.markPrice || currentPriceRef.current || pos.entryPrice;
           const pct = distanceToTriggerPercent(pos.side === "long", mk, priceForLabel);
-          priceNode.textContent =
-            pct != null
-              ? `$${fmt(priceForLabel)} · Δ${pct.toFixed(2)}%`
-              : `$${fmt(priceForLabel)}`;
-        } else {
-          priceNode.textContent = `$${fmt(priceForLabel)}`;
+          // Leave the cancel button clear; the tag has room for 12 monospace characters.
+          const withDistance = pct != null ? `${price} Δ${pct.toFixed(1)}%` : price;
+          if (withDistance.length <= 12) label = withDistance;
         }
+        priceNode.textContent = label;
       }
       if (kind === "sl" && slAccentLineRef.current && !ghost) {
         slAccentLineRef.current.setAttribute("stroke", color);
@@ -404,7 +400,7 @@ export function ApexSovereign({
 
   const hideKind = useCallback((kind: TpslSide) => {
     const nativePl = kind === "tp" ? nativeTpRef.current : nativeSlRef.current;
-    nativePl?.applyOptions({ lineVisible: false });
+    nativePl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
     const disc = kind === "tp" ? tpDiscRef.current : slDiscRef.current;
     const bundle = kind === "tp" ? tpBundleRef.current : slBundleRef.current;
     bundle?.setAttribute("display", "none");
@@ -431,7 +427,7 @@ export function ApexSovereign({
         lineStyle: LineStyle.Dashed,
         lineWidth: 1,
         color,
-        axisLabelVisible: false,
+        axisLabelVisible: true,
       });
       bundle?.removeAttribute("opacity");
     }
@@ -500,9 +496,8 @@ export function ApexSovereign({
       }
 
       const pos = positionRef.current;
-      if (pos) {
+      if (pos && items.every(({ spec }) => spec.coin === pos.coin && spec.isBuy === (pos.side !== "long"))) {
         const isLong = pos.side === "long";
-        const markAtDrop = pos.markPrice || currentPriceRef.current;
         let fallbackFailed = false;
         for (const { spec, kind, revertPrice } of items) {
           const tp =
@@ -510,7 +505,7 @@ export function ApexSovereign({
           const sl =
             kind === "sl" ? spec.newPrice : (slPriceRef.current ?? undefined);
           const fb = await placeTPSL(
-            coinRef.current,
+            pos.coin,
             pos.size,
             isLong,
             tp,
@@ -591,7 +586,6 @@ export function ApexSovereign({
       return;
     }
 
-    const refPx = currentPrice || position.entryPrice;
     const showTpReal = effTp != null && effTp > 0;
     const showSlReal = mergedEffSl != null && mergedEffSl > 0;
 
@@ -629,6 +623,10 @@ export function ApexSovereign({
     mergedEffSl,
     ghostTp,
     ghostSl,
+    drawing,
+    walletAddress,
+    tpOrder?.oid,
+    slOrder?.oid,
     chartLayoutTick,
     chartVersion,
     box.w,
@@ -644,8 +642,8 @@ export function ApexSovereign({
     const entryPl = nativeEntryRef.current;
     const liqPl = nativeLiqRef.current;
     if (!position) {
-      entryPl?.applyOptions({ lineVisible: false });
-      liqPl?.applyOptions({ lineVisible: false });
+      entryPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
+      liqPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
       return;
     }
     const entry = position.entryPrice;
@@ -677,7 +675,7 @@ export function ApexSovereign({
         title: "LIQ",
       });
     } else {
-      liqPl?.applyOptions({ lineVisible: false });
+      liqPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
     }
   }, [position, box.w, currentPrice, chartLayoutTick, chartVersion]);
 
@@ -727,7 +725,7 @@ export function ApexSovereign({
     trailSyncRef.current.lastSentPx = trailSession.ratchetSl;
 
     const spec: TpslModifyOrderSpec = {
-      coin,
+      coin: position.coin,
       orderId: oid,
       newPrice: trailSession.ratchetSl,
       isBuy: position.side !== "long",
@@ -826,28 +824,13 @@ export function ApexSovereign({
     };
   }, []);
 
-  /** Orchestrator lifecycle: chart recreation (renderKey) must reset interaction state. */
+  // Never carry a pointer, document wheel lock or pending drop across charts,
+  // position changes, drawing mode, or an unmount.
+  useLayoutEffect(() => () => {
+    cancelGestureRef.current?.();
+  }, [chartVersion, coin, position?.coin, position?.side, position?.entryPrice, drawing, walletAddress, tpOrder?.oid, slOrder?.oid]);
+
   useEffect(() => {
-    dragKindRef.current = null;
-    pendingDragRef.current = null;
-    dragActivatedRef.current = false;
-    dragFromGhostRef.current = false;
-    dragStartPriceRef.current = null;
-    pendingClientYRef.current = null;
-    onDraggingChange?.(false);
-    if (activePointerElRef.current && activePointerIdRef.current !== null) {
-      try {
-        activePointerElRef.current.releasePointerCapture(activePointerIdRef.current);
-      } catch {
-        /* ignore */
-      }
-    }
-    activePointerElRef.current = null;
-    activePointerIdRef.current = null;
-    if (dragVisualThrottleTimerRef.current) {
-      clearTimeout(dragVisualThrottleTimerRef.current);
-      dragVisualThrottleTimerRef.current = null;
-    }
     if (modifyBatchTimerRef.current) {
       clearTimeout(modifyBatchTimerRef.current);
       modifyBatchTimerRef.current = null;
@@ -856,12 +839,17 @@ export function ApexSovereign({
     l1PendingKindsRef.current.clear();
     setTrailSession(null);
     trailSyncRef.current = { lastMs: 0, lastSentPx: 0 };
-  }, [chartVersion, onDraggingChange]);
+  }, [chartVersion, coin]);
 
   const beginDrag = useCallback(
     (e: React.PointerEvent, kind: TpslSide, opts: { ghost: boolean; startPrice: number }) => {
+      if (drawing || cancelGestureRef.current || l1PendingKindsRef.current.has(kind)) return;
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if ((e.target as HTMLElement).closest("[data-sovereign-chip]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const pointerId = e.pointerId;
+      const initialOrder = (kind === "tp" ? tpOrderRef : slOrderRef).current?.oid;
       const el = e.currentTarget as HTMLElement;
       pendingDragRef.current = {
         kind,
@@ -881,7 +869,6 @@ export function ApexSovereign({
       const blockWheel = (we: WheelEvent) => {
         we.preventDefault();
       };
-      document.addEventListener("wheel", blockWheel, { passive: false, capture: true });
 
       const releasePointer = () => {
         if (activePointerElRef.current && activePointerIdRef.current !== null) {
@@ -896,13 +883,17 @@ export function ApexSovereign({
       };
 
       const cleanupListeners = () => {
+        cancelGestureRef.current = null;
         document.removeEventListener("wheel", blockWheel, { capture: true });
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
+        window.removeEventListener("pointercancel", onCancelPointer);
+        window.removeEventListener("blur", cancel);
+        el.removeEventListener("lostpointercapture", onCancelPointer);
       };
 
-      const abortDrag = (notifyEnd: boolean) => {
+      const abortDrag = (restore: boolean) => {
+        const activated = dragActivatedRef.current;
         cleanupListeners();
         releasePointer();
         pendingDragRef.current = null;
@@ -919,7 +910,18 @@ export function ApexSovereign({
           clearTimeout(dragVisualThrottleTimerRef.current);
           dragVisualThrottleTimerRef.current = null;
         }
-        if (notifyEnd) onDraggingChange?.(false);
+        if (activated) {
+          onDraggingChange?.(false);
+          if (restore) {
+            const y = priceToCoordinateRef.current(opts.startPrice);
+            if (y !== null) applyLineVisual(kind, y, opts.startPrice, true, opts.ghost);
+          }
+        }
+      };
+
+      const cancel = () => abortDrag(true);
+      const onCancelPointer = (ev: Event) => {
+        if ((ev as PointerEvent).pointerId === pointerId) cancel();
       };
 
       const activateDrag = () => {
@@ -930,6 +932,7 @@ export function ApexSovereign({
         dragKindRef.current = pending.kind;
         dragFromGhostRef.current = pending.ghost;
         dragStartPriceRef.current = pending.startPrice;
+        document.addEventListener("wheel", blockWheel, { passive: false, capture: true });
         try {
           pending.targetEl.setPointerCapture(pending.pointerId);
           activePointerElRef.current = pending.targetEl;
@@ -942,6 +945,7 @@ export function ApexSovereign({
       };
 
       const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
         if (pendingDragRef.current && !dragActivatedRef.current) {
           const { startX, startY } = pendingDragRef.current;
           const dx = ev.clientX - startX;
@@ -956,6 +960,7 @@ export function ApexSovereign({
             return;
           }
           if (ady >= DRAG_ACTIVATE_PX && ady > adx * 1.2) {
+            pendingClientYRef.current = ev.clientY;
             activateDrag();
           } else {
             return;
@@ -967,6 +972,11 @@ export function ApexSovereign({
       };
 
       const onUp = async (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (initialOrder !== (kind === "tp" ? tpOrderRef : slOrderRef).current?.oid) {
+          cancel();
+          return;
+        }
         cleanupListeners();
         releasePointer();
 
@@ -1040,7 +1050,7 @@ export function ApexSovereign({
           ) {
             onPendingCommit(finalKind, finalPrice);
             const spec: TpslModifyOrderSpec = {
-              coin: coinRef.current,
+              coin: pos.coin,
               orderId: hlOrder.oid,
               newPrice: finalPrice,
               isBuy: pos.side !== "long",
@@ -1061,7 +1071,7 @@ export function ApexSovereign({
           const tp = finalKind === "tp" ? finalPrice : (tpPriceRef.current ?? undefined);
           const sl = finalKind === "sl" ? finalPrice : (slPriceRef.current ?? undefined);
           const result = await placeTPSL(
-            coinRef.current,
+            pos.coin,
             pos.size,
             isLong,
             tp,
@@ -1091,12 +1101,16 @@ export function ApexSovereign({
         }
       };
 
+      cancelGestureRef.current = () => abortDrag(false);
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
+      window.addEventListener("pointercancel", onCancelPointer);
+      window.addEventListener("blur", cancel);
+      el.addEventListener("lostpointercapture", onCancelPointer);
     },
     [
       applyLineVisual,
+      drawing,
       enqueueSdkModifyCommit,
       flushDragFrame,
       onDraggingChange,
@@ -1113,7 +1127,7 @@ export function ApexSovereign({
     async (side: TpslSide) => {
       const order = side === "tp" ? tpOrder : slOrder;
       if (!order?.oid) return;
-      const result = await cancelHLOrder(coin, order.oid);
+      const result = await cancelHLOrder(position?.coin ?? coin, order.oid);
       if (result.success && side === "sl") {
         setTrailSession(null);
         trailSyncRef.current = { lastMs: 0, lastSentPx: 0 };
@@ -1124,10 +1138,10 @@ export function ApexSovereign({
           : { title: "Cancel failed", description: result.error, variant: "destructive" },
       );
     },
-    [tpOrder, slOrder, coin, cancelHLOrder, toast],
+    [tpOrder, slOrder, coin, position?.coin, cancelHLOrder, toast],
   );
 
-  if (!portalEl || !position || box.w <= 0) return null;
+  if (!position || box.w <= 0) return null;
 
   const w = box.w;
   const h = box.h;
@@ -1135,7 +1149,9 @@ export function ApexSovereign({
 
   const stripH = TPSL_STRIP_HALF_PX * 2;
 
-  const overlay = (
+  // Sibling of the chart canvas, not a portal trapped in its z-0 stack.
+  // Only the real order strips and tags take input, never the whole pane.
+  return (
     <svg
       width={w}
       height={h}
@@ -1151,7 +1167,7 @@ export function ApexSovereign({
       <g
         ref={tpBundleRef}
         display="none"
-        style={{ pointerEvents: "auto" }}
+        style={{ pointerEvents: drawing ? "none" : "auto" }}
         data-order-oid={tpOrder?.oid ?? ""}
         data-tpsl-kind="tp"
       >
@@ -1222,7 +1238,7 @@ export function ApexSovereign({
           fontFamily="ui-monospace, monospace"
           style={{ pointerEvents: "none" }}
         />
-        <foreignObject x={w - 20} y={-10} width={18} height={20} style={{ pointerEvents: "auto" }}>
+        <foreignObject x={w - 20} y={-10} width={18} height={20}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>
             {effTp && effTp > 0 && tpOrder?.oid ? (
               <button
@@ -1253,7 +1269,7 @@ export function ApexSovereign({
       <g
         ref={slBundleRef}
         display="none"
-        style={{ pointerEvents: "auto" }}
+        style={{ pointerEvents: drawing ? "none" : "auto" }}
         data-order-oid={slOrder?.oid ?? ""}
         data-tpsl-kind="sl"
       >
@@ -1335,7 +1351,7 @@ export function ApexSovereign({
           fontFamily="ui-monospace, monospace"
           style={{ pointerEvents: "none" }}
         />
-        <foreignObject x={w - 20} y={-10} width={18} height={20} style={{ pointerEvents: "auto" }}>
+        <foreignObject x={w - 20} y={-10} width={18} height={20}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>
             {mergedEffSl && mergedEffSl > 0 && slOrder?.oid ? (
               <button
@@ -1365,5 +1381,4 @@ export function ApexSovereign({
     </svg>
   );
 
-  return createPortal(overlay, portalEl);
 }

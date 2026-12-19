@@ -207,7 +207,7 @@ export function flagGeometry(
   if (width <= 0 || width < typical * 1.45 || width > height * 0.7) return undefined;
   const t0 = tAt(pole, end.idx);
   const step = barStep(coil);
-  const t1 = tAt(coil, coil.length - 1) + step;
+  const t1 = tAt(coil, coil.length - 1);
   const left = Math.ceil(body.length * 0.4);
   const right = body.length - left;
   const rail = (upper: boolean): PatternSketchLine => {
@@ -228,7 +228,7 @@ export function flagGeometry(
     );
     return {
       a: { time: t0, price: intercept },
-      b: { time: t1, price: intercept + slope * (coil.length + 1) },
+      b: { time: t1, price: intercept + slope * coil.length },
       role: "channel",
     };
   };
@@ -242,8 +242,7 @@ export function flagGeometry(
   const stopLoss = start.price * (bullish ? 0.9975 : 1.0015);
   const takeProfit = entry + (bullish ? height : -height);
   const lastClose = Number(coil[coil.length - 1]!.c);
-  const opposite = bullish ? lower : upper;
-  const invalidation = opposite.b.price - (opposite.b.price - opposite.a.price) / (coil.length + 1);
+  const invalidation = bullish ? lower.b.price : upper.b.price;
   const tolerance = Math.min(width * 0.08, typical * 0.45);
   if (bullish ? lastClose < invalidation - tolerance || lastClose >= takeProfit
               : lastClose > invalidation + tolerance || lastClose <= takeProfit) return undefined;

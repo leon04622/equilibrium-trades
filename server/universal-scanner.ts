@@ -29,7 +29,7 @@ import { getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates, persistPatternRows } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
-import type { PatternSketch } from "@shared/pattern-sketch";
+import { formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 export { detectStrictFlagWithVolume } from "./pattern-strict-volume";
@@ -151,80 +151,31 @@ export function inferMarketBias(
           : "Swing lows mixed.",
     );
   }
-  let bias: MarketBias;
-  if (sma.sma21 > sma.sma200 * 1.00015) bias = "bullish";
-  else if (sma.sma21 < sma.sma200 * 0.99985) bias = "bearish";
-  else bias = "neutral_choppy";
-  const sm = `21 SMA ${sma.sma21 > sma.sma200 ? "above" : sma.sma21 < sma.sma200 ? "below" : "near"} 200 SMA (USDT trend-first).`;
-  return { bias, label: [sm, ...parts].join(" ") };
-}
-
-function tfHorizon(tf: string): "scalp" | "intraday" | "swing" | "macro" {
-  if (tf === "1m" || tf === "3m" || tf === "5m") return "scalp";
-  if (tf === "15m" || tf === "30m") return "intraday";
-  if (tf === "1h" || tf === "2h") return "swing";
-  return "macro";
+  const context = patternTrendContext(sma.sma21, sma.sma200, usdtCandles?.at(-1));
+  return { bias: context.bias, label: [context.label, ...parts].join(" ") };
 }
 
 function buildDynamicEducation(
-  displayName: string,
+  pattern: DetectedPattern,
   tf: string,
-  structuralBias: "bullish" | "bearish" | "neutral",
   counterTrend: boolean,
-  volumeOk: boolean,
   patternStatus: EducationalPatternSignal["patternStatus"],
-  marketBiasLabel: string,
 ): { educationalNote: string; whatToWatch: string } {
-  const hz = tfHorizon(tf);
-  const flagRisk =
-    hz === "scalp"
-      ? "Immediate scalp risk: noise is high — size down and use tight invalidation."
-      : hz === "intraday"
-        ? "Intraday follow-through matters — wait for a clean break with participation."
-        : hz === "swing"
-          ? "Swing timeframe: give the structure room; avoid front-running marginal breaks."
-          : "Macro timeframe: this shape can anchor a broader trend reversal or continuation — align with higher-timeframe bias.";
-
-  const bearFlagExtra =
-    displayName.includes("Bear") && displayName.includes("Flag")
-      ? " Lifer-style bear flag: a sharp dump (pole) then a tight upward/sideways parallelogram (the flag). Do not short the bounce inside the channel — wait for a close below the lower flag line. Invalidation is a close back above the upper flag line. Pole height projected down from the breakdown is the measured target."
-      : "";
-
-  const bullFlagExtra =
-    displayName.includes("Bull") && displayName.includes("Flag")
-      ? hz === "scalp"
-        ? " Short-horizon bull flags can fail into liquidity sweeps — watch breakout volume."
-        : hz === "macro"
-          ? " Higher-timeframe bull flags can precede sustained trend legs."
-          : ""
-      : "";
-
-  const hsNote =
-    displayName.includes("Head and Shoulder") && !displayName.includes("Inverse")
-      ? " Three-peak distribution with a central head: watch for sustained trade below the neckline as structural confirmation."
-      : displayName.includes("Inverse")
-        ? " Three-trough base with a central head: sustained trade above the neckline validates the reversal structure."
-        : "";
-
-  let base = `${displayName} on ${tf}: `;
-  if (structuralBias === "bullish") base += "Geometry is constructive for upside resolution when confirmation holds.";
-  else if (structuralBias === "bearish") base += "Geometry favors downside resolution if support/necklines fail.";
-  else base += "Neutral geometry — direction comes from the eventual breakout.";
-  if (counterTrend) base += " Labelled Counter-Trend / Secondary vs current market bias — treat as lower conviction unless reclaim/break is decisive.";
-  base += ` ${hsNote}${bearFlagExtra}${bullFlagExtra}`;
-  if (!volumeOk && (displayName.includes("Flag") || displayName.toLowerCase().includes("triangle"))) {
-    base += " Volume did not contract cleanly in consolidation — higher false-break risk.";
-  }
-
-  const watch =
-    `${marketBiasLabel} ${flagRisk} ` +
-    (patternStatus === "forming"
-      ? "FORMING — this is the window traders usually plan the trade: mark the trigger and invalidation, then wait for a close through the boundary."
-      : patternStatus === "breakout_watch"
-        ? "Breakout watch — price is testing the trigger. A decisive close through it is the entry; a rejection puts you back to forming."
-        : "Developed — the break already happened. Late to initiate; use it for context or a failed-break fade, not a fresh chase.");
-
-  return { educationalNote: base.trim(), whatToWatch: watch.trim() };
+  const up = pattern.takeProfit > pattern.entryPrice;
+  const flag = pattern.name === "bull_flag" || pattern.name === "bear_flag";
+  const neck = pattern.sketch?.lines.some((l) => l.role === "neck");
+  const boundary = neck ? "neckline" : up ? "upper boundary" : "lower boundary";
+  const level = `${up ? "above" : "below"} the ${boundary} at ${formatPatternPrice(pattern.entryPrice)}`;
+  const stop = `SL ${formatPatternPrice(pattern.stopLoss)}`;
+  const target = `TP ${formatPatternPrice(pattern.takeProfit)}`;
+  const explanation = flag
+    ? `After the pole, price coils in the channel. ${target} projects one pole height from the break. ${stop} sits ${up ? "below the pool where the pump began" : "above the pool where the drop began"}.`
+    : `${target} is the measured move from the ${boundary}. ${stop} marks invalidation.`;
+  const educationalNote = (counterTrend ? "This setup opposes the 21/200 trend. " : "") + explanation;
+  const whatToWatch = patternStatus === "developed"
+    ? `A ${tf} candle closed ${level}. The break has happened; don't chase it.`
+    : `${patternStatus === "forming" ? "Mark the trigger and invalidation." : "The trigger is being tested."} Entry requires a ${tf} close ${level}. Don't chase a wick.`;
+  return { educationalNote, whatToWatch };
 }
 
 function stableLevelKey(value: number): string {
@@ -258,13 +209,10 @@ function buildEducationalSignalFromCandidate(
         : "forming";
 
   const { educationalNote, whatToWatch } = buildDynamicEducation(
-    best.p.displayName,
+    best.p,
     timeframe,
-    structural,
     counterTrend,
-    best.volumeOk,
     patternStatus,
-    marketBiasLabel,
   );
 
   const patternName = counterTrend ? `${best.p.displayName} (Counter-Trend)` : best.p.displayName;
@@ -273,21 +221,8 @@ function buildEducationalSignalFromCandidate(
 
   const price = currentSMA.price;
   const { sma21: s21, sma200: s200 } = currentSMA;
-  const tradeable = true;
-  let maFilterReason = "";
-  if (structural === "bullish") {
-    const aligned = price > s21 && price > s200;
-    maFilterReason = aligned
-      ? "Pattern shown — price above both USDT 21/200 SMA (context aligns)."
-      : "Pattern shown — geometry is valid; USDT SMA is advisory (price not above both MAs).";
-  } else if (structural === "bearish") {
-    const aligned = price < s21 && price < s200;
-    maFilterReason = aligned
-      ? "Pattern shown — price below both USDT 21/200 SMA (context aligns)."
-      : "Pattern shown — geometry is valid; USDT SMA is advisory (price not below both MAs).";
-  } else {
-    maFilterReason = "Neutral geometry — use USDT 21/200 SMA and higher timeframe for direction.";
-  }
+  const tradeable = patternStatus === "developed" && structural === marketBias;
+  const maFilterReason = marketBiasLabel;
 
   const smaRelationship = `${marketBiasLabel} Pattern: ${best.p.displayName}.`;
   const sameApex = !!(apexResult.pattern && best.p.name === apexResult.pattern.name);
@@ -295,19 +230,16 @@ function buildEducationalSignalFromCandidate(
   let apexTier: EducationalPatternSignal["apexTier"] = apexResult.pattern ? "standard" : "no_pattern_apex";
   if (sameApex && apexResult.pattern) {
     const poleStrong = (apexResult.poleMovePct ?? 0) >= (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 0.35 : 0.9);
-    const actionable =
-      apexResult.pattern.status === "breakout_confirmed" || apexResult.pattern.status === "breakout_pending";
-    if (poleStrong && actionable) {
+    if (poleStrong && tradeable) {
       apexTier = "high_probability_trend_aligned";
     }
   }
 
   const apexPrefix =
     apexTier === "high_probability_trend_aligned"
-      ? "High Probability — Apex pole + flag geometry (not SMA-filtered). "
+      ? "Confirmed flag aligned with the 21/200 trend. "
       : "";
 
-  const apexNoteForRow = sameApex ? apexResult.note : "";
   const stableId = [
     coin,
     timeframe,
@@ -327,7 +259,7 @@ function buildEducationalSignalFromCandidate(
     sma200: s200,
     currentPrice: price,
     smaRelationship: apexPrefix + smaRelationship,
-    educationalNote: apexNoteForRow ? `${apexPrefix}${apexNoteForRow} ${educationalNote}` : educationalNote,
+    educationalNote,
     whatToWatch,
     detectedAt: new Date(),
     tradeable,
@@ -401,16 +333,6 @@ export async function analyzeEducationalUniversal(
     if (!crossover) return [];
     const crossBias = crossover === "bullish_crossover" ? "bullish" : "bearish";
     const price = currentSMA.price;
-    const crossoverTradeable = true;
-    const ed = buildDynamicEducation(
-      "SMA crossover",
-      timeframe,
-      crossBias,
-      false,
-      true,
-      "developed",
-      marketBiasLabel,
-    );
     return [
       {
         id: `${coin}:${timeframe}:cross:${crossBias}`,
@@ -423,18 +345,11 @@ export async function analyzeEducationalUniversal(
         sma200: currentSMA.sma200,
         currentPrice: price,
         smaRelationship: `${marketBiasLabel} Fresh crossover on this timeframe.`,
-        educationalNote: ed.educationalNote,
-        whatToWatch: ed.whatToWatch,
+        educationalNote: "The 21 SMA crossed the 200 SMA. This changes trend context; neither average is a pattern boundary.",
+        whatToWatch: "Watch for a retest of the 21 SMA and a price pattern. A crossover alone is not an entry.",
         detectedAt: new Date(),
-        tradeable: crossoverTradeable,
-        maFilterReason:
-          crossover === "bullish_crossover"
-            ? price > currentSMA.sma21 && price > currentSMA.sma200
-              ? "Crossover shown — price above both USDT 21/200 SMA (context aligns)."
-              : "Crossover shown — geometry/regime event; USDT SMA position is advisory only."
-            : price < currentSMA.sma21 && price < currentSMA.sma200
-              ? "Crossover shown — price below both USDT 21/200 SMA (context aligns)."
-              : "Crossover shown — geometry/regime event; USDT SMA position is advisory only.",
+        tradeable: false,
+        maFilterReason: marketBiasLabel,
         marketBiasLabel,
         apexEngineNote: apexResult.note,
         apexScanState: apexResult.scanState,
