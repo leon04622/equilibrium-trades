@@ -7,8 +7,6 @@
  */
 import type { HyperliquidCandle } from "./hyperliquid";
 import {
-  collectPatternCandidates,
-  sortPatternCandidatesByActionability,
   calculateSMAFromCandles,
   getPatternStructuralBias,
   type DetectedPattern,
@@ -135,29 +133,31 @@ export function gatherMultiPatternCandidates(
     upsertByScore(candMap, { p, volumeOk: false });
   }
 
-  const base = collectPatternCandidates(candles, timeframe);
-  sortPatternCandidatesByActionability(base);
-  for (const p of base) {
-    if (!flagAgreesWithTrendContext(p, sma, candles)) continue;
-    upsertByScore(candMap, { p, volumeOk: false });
-  }
-
   if (apexResult.pattern && flagAgreesWithTrendContext(apexResult.pattern, sma, candles)) {
-    upsertByScore(candMap, { p: apexResult.pattern, volumeOk: !!apexResult.volumeOk });
+    const refined = refineWithTextbook(candles, apexResult.pattern, timeframe);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk: !!apexResult.volumeOk });
   }
 
   const hs = detectHeadAndShoulders(candles, timeframe);
-  if (hs) upsertByScore(candMap, { p: hs, volumeOk: false });
+  if (hs) {
+    const refined = refineWithTextbook(candles, hs, timeframe);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk: false });
+  }
   const ihs = detectInverseHeadAndShoulders(candles, timeframe);
-  if (ihs) upsertByScore(candMap, { p: ihs, volumeOk: false });
+  if (ihs) {
+    const refined = refineWithTextbook(candles, ihs, timeframe);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk: false });
+  }
 
   const strictBull = detectStrictFlagWithVolume(candles, true);
   if (strictBull && flagAgreesWithTrendContext(strictBull.pattern, sma, candles)) {
-    upsertByScore(candMap, { p: strictBull.pattern, volumeOk: strictBull.volumeOk });
+    const refined = refineWithTextbook(candles, strictBull.pattern, timeframe);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk: strictBull.volumeOk });
   }
   const strictBear = detectStrictFlagWithVolume(candles, false);
   if (strictBear && flagAgreesWithTrendContext(strictBear.pattern, sma, candles)) {
-    upsertByScore(candMap, { p: strictBear.pattern, volumeOk: strictBear.volumeOk });
+    const refined = refineWithTextbook(candles, strictBear.pattern, timeframe);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk: strictBear.volumeOk });
   }
 
   const rows = applyBeginnerOpposingFilters(

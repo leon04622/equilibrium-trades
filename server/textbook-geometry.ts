@@ -316,26 +316,60 @@ function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
   };
 }
 
+function precedingImpulse(
+  candles: HyperliquidCandle[],
+  startIdx: number,
+  tf: string,
+): "up" | "down" | null {
+  const look = Math.min(startIdx, maxPoleBars(tf));
+  if (look < 6) return null;
+  const slice = candles.slice(startIdx - look, startIdx);
+  const hi = Math.max(...slice.map((c) => px(c, "h")));
+  const lo = Math.min(...slice.map((c) => px(c, "l")));
+  const pct = ((hi - lo) / Math.max(hi, 1e-12)) * 100;
+  if (pct < minPolePct(tf) * 1.15) return null;
+  const first = px(slice[0]!, "c");
+  const last = px(slice[slice.length - 1]!, "c");
+  return last >= first ? "up" : "down";
+}
+
 function fitTriangle(
   candles: HyperliquidCandle[],
   pivots: Pivot[],
   kind: "ascending" | "descending" | "symmetrical",
+  tf = "5m",
 ): Fit | null {
-  const highs = pivots.filter((p) => p.kind === "H").slice(-3);
-  const lows = pivots.filter((p) => p.kind === "L").slice(-3);
+  const highs = pivots.filter((p) => p.kind === "H").slice(-4);
+  const lows = pivots.filter((p) => p.kind === "L").slice(-4);
   if (highs.length < 2 || lows.length < 2) return null;
   const h0 = highs[highs.length - 2]!;
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[lows.length - 2]!;
   const l1 = lows[lows.length - 1]!;
-  if (h1.idx === h0.idx || l1.idx === l0.idx) return null;
-  const highFlat = Math.abs(h1.price - h0.price) / h0.price < 0.003;
-  const lowFlat = Math.abs(l1.price - l0.price) / l0.price < 0.003;
-  const highsDown = h1.price < h0.price * 0.997;
-  const lowsUp = l1.price > l0.price * 1.003;
+  if (h1.idx - h0.idx < 5 || l1.idx - l0.idx < 5) return null;
+  const start = Math.min(h0.idx, l0.idx);
+  const end = Math.max(h1.idx, l1.idx);
+  if (end - start < 10) return null;
+  if (end < candles.length - 14) return null;
+  const highFlat = Math.abs(h1.price - h0.price) / h0.price < 0.0028;
+  const lowFlat = Math.abs(l1.price - l0.price) / l0.price < 0.0028;
+  const highDrop = (h0.price - h1.price) / h0.price;
+  const lowRise = (l1.price - l0.price) / l0.price;
+  const highsDown = highDrop > 0.0045;
+  const lowsUp = lowRise > 0.0045;
   if (kind === "ascending" && !(highFlat && lowsUp)) return null;
   if (kind === "descending" && !(lowFlat && highsDown)) return null;
-  if (kind === "symmetrical" && !(highsDown && lowsUp)) return null;
+  if (kind === "symmetrical") {
+    if (!highsDown || !lowsUp) return null;
+    const impulse = precedingImpulse(candles, start, tf);
+    if (impulse) return null;
+    const slopeH = (h1.price - h0.price) / Math.max(h1.idx - h0.idx, 1);
+    const slopeL = (l1.price - l0.price) / Math.max(l1.idx - l0.idx, 1);
+    if (slopeH >= 0 || slopeL <= 0) return null;
+    const apexBars =
+      (l0.price - h0.price - slopeL * l0.idx + slopeH * h0.idx) / (slopeH - slopeL);
+    if (!Number.isFinite(apexBars) || apexBars <= end + 2 || apexBars > candles.length + 80) return null;
+  }
   if (l1.price >= Math.min(h0.price, h1.price)) return null;
   const extra = 4;
   const res = Math.min(h0.price, h1.price);
@@ -569,11 +603,11 @@ function fitForName(candles: HyperliquidCandle[], name: PatternName, timeframe =
     case "bullish_pennant":
       return fitBullFlag(candles, pivots, timeframe);
     case "ascending_triangle":
-      return fitTriangle(candles, pivots, "ascending");
+      return fitTriangle(candles, pivots, "ascending", timeframe);
     case "descending_triangle":
-      return fitTriangle(candles, pivots, "descending");
+      return fitTriangle(candles, pivots, "descending", timeframe);
     case "symmetrical_triangle":
-      return fitTriangle(candles, pivots, "symmetrical");
+      return fitTriangle(candles, pivots, "symmetrical", timeframe);
     case "head_and_shoulders":
       return fitHs(candles, pivots, false);
     case "inverse_head_and_shoulders":
@@ -631,7 +665,9 @@ export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: 
   }
   const out: DetectedPattern[] = [];
   const price = lastPrice(slice);
+  const flagHit = names.filter((n) => n === "bull_flag" || n === "bear_flag").some((n) => !!fitForName(slice, n, timeframe));
   for (const name of names) {
+    if (flagHit && name.includes("triangle")) continue;
     const fit = fitForName(slice, name, timeframe);
     if (!fit) continue;
     const status = statusFromFit(slice, name, fit);

@@ -159,12 +159,6 @@ export function inferMarketBias(
   return { bias, label: [sm, ...parts].join(" ") };
 }
 
-function mapMarketToSignalBias(mb: MarketBias): "bullish" | "bearish" | "neutral" {
-  if (mb === "bullish") return "bullish";
-  if (mb === "bearish") return "bearish";
-  return "neutral";
-}
-
 function tfHorizon(tf: string): "scalp" | "intraday" | "swing" | "macro" {
   if (tf === "1m" || tf === "3m" || tf === "5m") return "scalp";
   if (tf === "15m" || tf === "30m") return "intraday";
@@ -274,8 +268,8 @@ function buildEducationalSignalFromCandidate(
   );
 
   const patternName = counterTrend ? `${best.p.displayName} (Counter-Trend)` : best.p.displayName;
-  const bias =
-    structural === "bullish" ? "bullish" : structural === "bearish" ? "bearish" : mapMarketToSignalBias(marketBias);
+  const bias: EducationalPatternSignal["bias"] =
+    structural === "bullish" ? "bullish" : structural === "bearish" ? "bearish" : "neutral";
 
   const price = currentSMA.price;
   const { sma21: s21, sma200: s200 } = currentSMA;
