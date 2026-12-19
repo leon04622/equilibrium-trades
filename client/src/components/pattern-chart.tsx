@@ -29,7 +29,7 @@ import {
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
 import type { PatternSketch } from "@shared/pattern-sketch";
-import { cn } from "@/lib/utils";
+import { cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign } from "@/components/apex-sovereign";
 import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { PremiumFeatureLock } from "@/components/premium-feature-lock";
@@ -649,7 +649,7 @@ function PatternChartComponent({
   } = useQuery<EducationalPatternSignal[]>({
     queryKey: ["trade-journal-patterns", coin, interval, walletForPatterns],
     refetchInterval: patternScanEnabled && walletForPatterns && !usdtNoPair ? 45_000 : false,
-    enabled: patternScanEnabled && Boolean(walletForPatterns) && !usdtNoPair,
+    enabled: patternScanEnabled && Boolean(walletForPatterns),
     queryFn: async () => {
       const u = new URL("/api/signals/patterns", window.location.origin);
       u.searchParams.set("coins", coin);
@@ -1398,7 +1398,7 @@ function PatternChartComponent({
     Math.abs(a - b) <= Math.max(1e-12, Math.abs(b) * 1e-9);
 
   useEffect(() => {
-    const position = positions.find((p) => p.coin === coin);
+    const position = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
     if (!position) {
       setNativeTpslOverride({ tp: null, sl: null });
       return;
@@ -1411,6 +1411,46 @@ function PatternChartComponent({
       return { tp: nextTp, sl: nextSl };
     });
   }, [coin, positions, openOrders]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    const position = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
+    const { tpPrice, slPrice } = selectTpSlOrders(coin, position, openOrders);
+    const extras = [
+      position?.entryPrice,
+      position?.liquidationPrice,
+      tpPrice,
+      slPrice,
+      nativeTpslOverride.tp,
+      nativeTpslOverride.sl,
+    ].filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
+    series.applyOptions({
+      autoscaleInfoProvider: (original) => {
+        const res = original();
+        if (!res?.priceRange || extras.length === 0) return res;
+        let min = res.priceRange.minValue;
+        let max = res.priceRange.maxValue;
+        for (const px of extras) {
+          min = Math.min(min, px);
+          max = Math.max(max, px);
+        }
+        const pad = Math.max((max - min) * 0.04, max * 0.0008);
+        return {
+          ...res,
+          priceRange: { minValue: min - pad, maxValue: max + pad },
+        };
+      },
+    });
+  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion]);
+
+  const outlineSignals = useMemo(() => {
+    const forming = tfPatternSignals.filter((s) => s.patternStatus === "forming");
+    if (activeSignal && !forming.some((s) => s.id === activeSignal.id)) {
+      return [...forming, activeSignal];
+    }
+    return forming.length > 0 ? forming : activeSignal ? [activeSignal] : [];
+  }, [tfPatternSignals, activeSignal]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {
     setNativeTpslOverride((o) => ({ ...o, [kind]: price }));
@@ -1477,17 +1517,21 @@ function PatternChartComponent({
                   liqRenderedExternally
                 />
                 <ChartDrawingCanvas />
-                <PatternAiOutline
-                  sketch={activeSignal?.sketch}
-                  patternName={activeSignal?.patternName}
-                  candles={displayCandles}
-                  bias={activeSignal?.bias ?? "neutral"}
-                  chartRef={mainChartRef}
-                  seriesRef={candleSeriesRef}
-                  paneRef={mainContainerRef}
-                  layoutTick={chartLayoutTick}
-                  chartReadyTick={chartVersion}
-                />
+                {outlineSignals.map((s) => (
+                  <PatternAiOutline
+                    key={s.id}
+                    sketch={s.sketch}
+                    patternName={s.patternName}
+                    candles={displayCandles}
+                    bias={s.bias}
+                    chartRef={mainChartRef}
+                    seriesRef={candleSeriesRef}
+                    paneRef={mainContainerRef}
+                    layoutTick={chartLayoutTick}
+                    chartReadyTick={chartVersion}
+                    dimmed={s.id !== activeSignal?.id}
+                  />
+                ))}
                 <ChartDrawingInteractionLayer />
                 <ChartCandleCountdown
                   interval={interval}
@@ -1552,17 +1596,21 @@ function PatternChartComponent({
               entryRenderedExternally
               liqRenderedExternally
             />
-            <PatternAiOutline
-              sketch={activeSignal?.sketch}
-              patternName={activeSignal?.patternName}
-              candles={displayCandles}
-              bias={activeSignal?.bias ?? "neutral"}
-              chartRef={mainChartRef}
-              seriesRef={candleSeriesRef}
-              paneRef={mainContainerRef}
-              layoutTick={chartLayoutTick}
-              chartReadyTick={chartVersion}
-            />
+            {outlineSignals.map((s) => (
+              <PatternAiOutline
+                key={s.id}
+                sketch={s.sketch}
+                patternName={s.patternName}
+                candles={displayCandles}
+                bias={s.bias}
+                chartRef={mainChartRef}
+                seriesRef={candleSeriesRef}
+                paneRef={mainContainerRef}
+                layoutTick={chartLayoutTick}
+                chartReadyTick={chartVersion}
+                dimmed={s.id !== activeSignal?.id}
+              />
+            ))}
             <ChartCandleCountdown
               interval={interval}
               candles={candles}

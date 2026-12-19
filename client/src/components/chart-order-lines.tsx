@@ -13,7 +13,7 @@ import "../chart-tpsl/stable-contract";
 import { useState, useMemo, useCallback, useEffect, useRef, type CSSProperties } from "react";
 import { useTrading } from "@/lib/trading-context";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
+import { cn, sameMarketCoin } from "@/lib/utils";
 import { X, Pencil, Check } from "lucide-react";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import {
@@ -163,7 +163,10 @@ export function ChartOrderLines({
     }
   }, [editMode]);
 
-  const position = useMemo(() => positions.find((p) => p.coin === coin), [positions, coin]);
+  const position = useMemo(
+    () => positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0),
+    [positions, coin],
+  );
 
   const { tpOrder, slOrder, tpPrice, slPrice } = useMemo(() => {
     return selectTpSlOrders(coin, position, openOrders);

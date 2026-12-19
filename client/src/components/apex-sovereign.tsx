@@ -17,6 +17,7 @@ import {
 import { createPortal } from "react-dom";
 import { LineStyle, type IPriceLine, type ISeriesApi } from "lightweight-charts";
 import { useTrading } from "@/lib/trading-context";
+import { sameMarketCoin } from "@/lib/utils";
 import { useWallet } from "@/lib/wallet-context";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -167,7 +168,10 @@ export function ApexSovereign({
 
   const [trailSession, setTrailSession] = useState<TrailingStopSession | null>(null);
 
-  const position = useMemo(() => positions.find((p) => p.coin === coin), [positions, coin]);
+  const position = useMemo(
+    () => positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0),
+    [positions, coin],
+  );
   const { tpOrder, slOrder, tpPrice, slPrice } = useMemo(
     () => selectTpSlOrders(coin, position, openOrders),
     [coin, position, openOrders],
@@ -347,7 +351,6 @@ export function ApexSovereign({
       accentColor?: string,
     ) => {
       const w = box.w;
-      if (w <= 0) return;
       const x2 = Math.max(0, w - HL_GUTTER);
       const baseColor = kind === "tp" ? HL_TP : HL_SL;
       const color = accentColor ?? baseColor;
@@ -360,8 +363,8 @@ export function ApexSovereign({
         lineStyle: LineStyle.Dashed,
         lineWidth: 1,
         color: ghost ? ghostColor : color,
-        axisLabelVisible: false,
-        title: "",
+        axisLabelVisible: true,
+        title: kind === "tp" ? "TP" : "SL",
       });
 
       const discEl = kind === "tp" ? tpDiscRef.current : slDiscRef.current;
@@ -582,7 +585,7 @@ export function ApexSovereign({
   /** Model → SVG: runs on layout ticks and data changes; skipped while dragging. */
   useLayoutEffect(() => {
     if (dragKindRef.current) return;
-    if (!position || box.w <= 0) {
+    if (!position) {
       hideKind("tp");
       hideKind("sl");
       return;
@@ -640,7 +643,7 @@ export function ApexSovereign({
   useLayoutEffect(() => {
     const entryPl = nativeEntryRef.current;
     const liqPl = nativeLiqRef.current;
-    if (!position || box.w <= 0) {
+    if (!position) {
       entryPl?.applyOptions({ lineVisible: false });
       liqPl?.applyOptions({ lineVisible: false });
       return;
@@ -658,7 +661,7 @@ export function ApexSovereign({
       lineStyle: LineStyle.Solid,
       lineWidth: 1,
       color: HL_ENTRY,
-      axisLabelVisible: false,
+      axisLabelVisible: true,
       title: `PNL ${fmtPnl(uPnl)}`,
     });
 
@@ -670,7 +673,7 @@ export function ApexSovereign({
         lineStyle: LineStyle.Solid,
         lineWidth: 1,
         color: HL_LIQ,
-        axisLabelVisible: false,
+        axisLabelVisible: true,
         title: "LIQ",
       });
     } else {
