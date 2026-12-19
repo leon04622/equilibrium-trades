@@ -93,6 +93,7 @@ function pt(candles: HyperliquidCandle[], idx: number, price: number): PatternSk
   return { time: tOf(candles, idx), price };
 }
 
+/** Two-touch S/R: starts on the first wick, rests on the second, extends a few bars right. */
 function line(
   candles: HyperliquidCandle[],
   i0: number,
@@ -102,29 +103,42 @@ function line(
   extraBars: number,
   role: PatternSketchLine["role"],
 ): PatternSketchLine {
-  const a = pt(candles, i0, p0);
-  const b0 = pt(candles, i1, p1);
-  const toT = tOf(candles, candles.length - 1) + barSec(candles) * extraBars;
-  const dt = b0.time - a.time;
+  const a = pt(candles, Math.min(i0, i1), i0 <= i1 ? p0 : p1);
+  const bTouch = pt(candles, Math.max(i0, i1), i0 <= i1 ? p1 : p0);
+  const toT = Math.max(
+    bTouch.time + barSec(candles) * extraBars,
+    tOf(candles, candles.length - 1) + barSec(candles) * extraBars,
+  );
+  const dt = bTouch.time - a.time;
   const b =
     dt === 0
-      ? { time: toT, price: p1 }
-      : { time: toT, price: a.price + ((p1 - p0) / dt) * (toT - a.time) };
+      ? { time: toT, price: bTouch.price }
+      : { time: toT, price: a.price + ((bTouch.price - a.price) / dt) * (toT - a.time) };
   return { a, b, role };
 }
 
-function parallelThrough(
-  upper: PatternSketchLine,
-  through: PatternSketchPoint,
+function horizontalSR(
+  candles: HyperliquidCandle[],
+  i0: number,
+  i1: number,
+  price: number,
+  extraBars: number,
   role: PatternSketchLine["role"],
 ): PatternSketchLine {
-  const dt = upper.b.time - upper.a.time;
-  const slope = dt === 0 ? 0 : (upper.b.price - upper.a.price) / dt;
+  return line(candles, i0, price, i1, price, extraBars, role);
+}
+
+/** Measured move from the right of resistance/support — same as the 1m example. */
+function measuredMove(from: PatternSketchPoint, height: number, up: boolean, step: number): PatternSketchLine {
   return {
-    a: { time: through.time, price: through.price },
-    b: { time: upper.b.time, price: through.price + slope * (upper.b.time - through.time) },
-    role,
+    a: { time: from.time, price: from.price },
+    b: { time: from.time + step * 5, price: from.price + (up ? height : -height) },
+    role: "target",
   };
+}
+
+function nearlyFlat(a: number, b: number, pct = 0.0035): boolean {
+  return Math.abs(a - b) / Math.max(Math.abs(a), 1e-12) < pct;
 }
 
 function levelsOf(entry: number, sl: number, tp: number) {
@@ -151,42 +165,38 @@ function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[]): Fit | null 
   if (poleLow.idx === lastLow.idx) return null;
   const poleHighs = highs.filter((h) => h.idx < poleLow.idx);
   const flagHighs = highs.filter((h) => h.idx > poleLow.idx);
-  if (poleHighs.length < 1 || flagHighs.length < 2) return null;
+  const flagLows = lows.filter((l) => l.idx >= poleLow.idx);
+  if (poleHighs.length < 1 || flagHighs.length < 2 || flagLows.length < 2) return null;
   const poleHigh = poleHighs.reduce((a, b) => (a.price >= b.price ? a : b));
   const h0 = flagHighs[0]!;
   const h1 = flagHighs[flagHighs.length - 1]!;
+  const l0 = flagLows[0]!;
+  const l1 = flagLows[flagLows.length - 1]!;
   const poleH = poleHigh.price - poleLow.price;
   if (poleH <= 0) return null;
-  const polePct = (poleH / poleHigh.price) * 100;
-  if (polePct < 0.22) return null;
+  if ((poleH / poleHigh.price) * 100 < 0.22) return null;
   if (lastLow.price < poleLow.price * 0.998) return null;
   if (h1.price < h0.price * 0.985) return null;
   if ((h1.price - poleLow.price) / poleH > 0.62) return null;
-  const extra = 2;
-  const upper = line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
-  const lower = parallelThrough(upper, pt(candles, poleLow.idx, poleLow.price), "channel");
-  const pole: PatternSketchLine = {
-    a: pt(candles, poleHigh.idx, poleHigh.price),
-    b: pt(candles, poleLow.idx, poleLow.price),
-    role: "pole",
-  };
-  const entry = Math.min(lower.b.price, lastLow.price);
+  const extra = 4;
+  const upper = nearlyFlat(h0.price, h1.price)
+    ? horizontalSR(candles, h0.idx, h1.idx, Math.min(h0.price, h1.price), extra, "channel")
+    : line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
+  const lower = nearlyFlat(l0.price, l1.price)
+    ? horizontalSR(candles, l0.idx, l1.idx, Math.max(l0.price, l1.price), extra, "channel")
+    : line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
+  const entry = lower.b.price;
   const sl = Math.max(h0.price, h1.price) * 1.0015;
   const tp = entry - poleH;
-  const trigger: PatternSketchLine = {
-    a: { time: lower.b.time, price: entry },
-    b: { time: lower.b.time + barSec(candles) * 8, price: tp },
-    role: "target",
-  };
   return {
-    confidence: 62,
+    confidence: 64,
     entry,
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
-      lines: [pole, upper, lower, trigger],
+      lines: [upper, lower, measuredMove(lower.b, poleH, false, barSec(candles))],
       fill: [upper.a, upper.b, lower.b, lower.a],
-      anchors: [pole.a, pole.b, upper.a, upper.b, lower.a],
+      anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label: "Bear flag",
       levels: levelsOf(entry, sl, tp),
     },
@@ -203,41 +213,36 @@ function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[]): Fit | null 
   if (poleHigh.idx === lastHigh.idx) return null;
   const poleLows = lows.filter((l) => l.idx < poleHigh.idx);
   const flagLows = lows.filter((l) => l.idx > poleHigh.idx);
-  if (poleLows.length < 1 || flagLows.length < 2) return null;
+  const flagHighs = highs.filter((h) => h.idx >= poleHigh.idx);
+  if (poleLows.length < 1 || flagLows.length < 2 || flagHighs.length < 2) return null;
   const poleLow = poleLows.reduce((a, b) => (a.price <= b.price ? a : b));
   const l0 = flagLows[0]!;
   const l1 = flagLows[flagLows.length - 1]!;
+  const h0 = flagHighs[0]!;
+  const h1 = flagHighs[flagHighs.length - 1]!;
   const poleH = poleHigh.price - poleLow.price;
   if (poleH <= 0) return null;
   if ((poleH / poleLow.price) * 100 < 0.22) return null;
   if (lastHigh.price > poleHigh.price * 1.002) return null;
-  if (l1.price > l0.price * 1.015) return null;
   if ((poleHigh.price - l1.price) / poleH > 0.62) return null;
-  const extra = 2;
+  const extra = 4;
+  const upper = nearlyFlat(h0.price, h1.price, 0.004)
+    ? horizontalSR(candles, h0.idx, h1.idx, Math.min(h0.price, h1.price), extra, "channel")
+    : line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
   const lower = line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
-  const upper = parallelThrough(lower, pt(candles, poleHigh.idx, poleHigh.price), "channel");
-  const pole: PatternSketchLine = {
-    a: pt(candles, poleLow.idx, poleLow.price),
-    b: pt(candles, poleHigh.idx, poleHigh.price),
-    role: "pole",
-  };
-  const entry = Math.max(upper.b.price, lastHigh.price);
+  if (lower.b.price >= upper.b.price) return null;
+  const entry = upper.b.price;
   const sl = Math.min(l0.price, l1.price) * 0.9985;
   const tp = entry + poleH;
-  const trigger: PatternSketchLine = {
-    a: { time: upper.b.time, price: entry },
-    b: { time: upper.b.time + barSec(candles) * 8, price: tp },
-    role: "target",
-  };
   return {
-    confidence: 62,
+    confidence: 64,
     entry,
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
-      lines: [pole, upper, lower, trigger],
+      lines: [upper, lower, measuredMove(upper.b, poleH, true, barSec(candles))],
       fill: [upper.a, upper.b, lower.b, lower.a],
-      anchors: [pole.a, pole.b, lower.a, lower.b, upper.a],
+      anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label: "Bull flag",
       levels: levelsOf(entry, sl, tp),
     },
@@ -265,38 +270,30 @@ function fitTriangle(
   if (kind === "descending" && !(lowFlat && highsDown)) return null;
   if (kind === "symmetrical" && !(highsDown && lowsUp)) return null;
   if (l1.price >= Math.min(h0.price, h1.price)) return null;
-  const extra = 1;
-  const res = Math.max(h0.price, h1.price);
-  const sup = Math.min(l0.price, l1.price);
+  const extra = 4;
+  const res = Math.min(h0.price, h1.price);
   const upper =
     kind === "ascending"
-      ? line(candles, h0.idx, res, h1.idx, res, extra, "channel")
+      ? horizontalSR(candles, h0.idx, h1.idx, res, extra, "channel")
       : line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
   const lower =
     kind === "descending"
-      ? line(candles, l0.idx, sup, l1.idx, sup, extra, "channel")
+      ? horizontalSR(candles, l0.idx, l1.idx, Math.min(l0.price, l1.price), extra, "channel")
       : line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
-  if (kind !== "descending" && lower.b.price >= upper.b.price) return null;
-  const height = res - sup;
-  let entry: number;
-  let sl: number;
-  let tp: number;
-  if (kind === "descending") {
-    entry = sup;
-    sl = res * 1.002;
-    tp = entry - height;
-  } else {
-    entry = kind === "ascending" ? res : Math.max(h0.price, h1.price);
-    sl = sup * 0.998;
-    tp = entry + height;
-  }
+  if (lower.b.price >= upper.b.price) return null;
+  const height = Math.abs(res - l0.price);
+  const up = kind !== "descending";
+  const entry = up ? upper.b.price : lower.b.price;
+  const sl = up ? Math.min(l0.price, l1.price) * 0.998 : Math.max(h0.price, h1.price) * 1.002;
+  const tp = up ? entry + height : entry - height;
+  const from = up ? upper.b : lower.b;
   return {
-    confidence: 58,
+    confidence: 66,
     entry,
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
-      lines: [upper, lower],
+      lines: [upper, lower, measuredMove(from, height, up, barSec(candles))],
       fill: [upper.a, upper.b, lower.b, lower.a],
       anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label:
@@ -399,19 +396,45 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
   const p1 = peaks[peaks.length - 2]!;
   const p2 = peaks[peaks.length - 1]!;
   const mid = (p1.price + p2.price) / 2;
-  if (Math.abs(p1.price - p2.price) / mid > 0.0045) return null;
-  if (p2.idx - p1.idx < 6) return null;
+  if (Math.abs(p1.price - p2.price) / mid > 0.003) return null;
+  if (p2.idx - p1.idx < 12) return null;
+  if (p1.idx < 24) return null;
+  if (isTop && p2.price > p1.price * 1.0018) return null;
+  if (!isTop && p2.price < p1.price * 0.9982) return null;
+
+  const rangeHigh = Math.max(...candles.map((c) => px(c, "h")));
+  const rangeLow = Math.min(...candles.map((c) => px(c, "l")));
+  if (isTop && Math.max(p1.price, p2.price) < rangeHigh * 0.997) return null;
+  if (!isTop && Math.min(p1.price, p2.price) > rangeLow * 1.003) return null;
+
+  const pre = candles.slice(0, p1.idx);
+  if (pre.length < 16) return null;
+  const preHigh = Math.max(...pre.map((c) => px(c, "h")));
+  const preLow = Math.min(...pre.map((c) => px(c, "l")));
+  if (isTop) {
+    const rise = ((p1.price - preLow) / Math.max(preLow, 1e-12)) * 100;
+    const dump = ((preHigh - preLow) / Math.max(preHigh, 1e-12)) * 100;
+    if (rise < 1.1) return null;
+    if (preHigh > p1.price * 1.004 && dump > rise * 0.85) return null;
+  } else {
+    const drop = ((preHigh - p1.price) / Math.max(preHigh, 1e-12)) * 100;
+    const rally = ((preHigh - preLow) / Math.max(preLow, 1e-12)) * 100;
+    if (drop < 1.1) return null;
+    if (preLow < p1.price * 0.996 && rally > drop * 0.85) return null;
+  }
+
   const between = candles.slice(p1.idx, p2.idx + 1);
   const neck = isTop
     ? Math.min(...between.map((c) => px(c, "l")))
     : Math.max(...between.map((c) => px(c, "h")));
-  const height = Math.abs(mid - neck);
-  if (height / mid < 0.002) return null;
+  const capPx = Math.min(p1.price, p2.price);
+  const height = Math.abs(capPx - neck);
+  if (height / mid < 0.006) return null;
   const extra = 4;
-  const cap = line(candles, p1.idx, mid, p2.idx, mid, extra, "channel");
-  const neckLn = line(candles, p1.idx, neck, p2.idx, neck, extra + 2, "neck");
+  const cap = horizontalSR(candles, p1.idx, p2.idx, capPx, extra, "channel");
+  const neckLn = horizontalSR(candles, p1.idx, p2.idx, neck, extra + 2, "neck");
   const entry = neck;
-  const sl = isTop ? mid * 1.003 : mid * 0.997;
+  const sl = isTop ? Math.max(p1.price, p2.price) * 1.002 : Math.min(p1.price, p2.price) * 0.998;
   const tp = isTop ? neck - height : neck + height;
   return {
     confidence: 58,
@@ -419,15 +442,7 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
-      lines: [
-        cap,
-        neckLn,
-        {
-          a: { time: neckLn.b.time, price: entry },
-          b: { time: neckLn.b.time + barSec(candles) * 8, price: tp },
-          role: "target",
-        },
-      ],
+      lines: [cap, neckLn, measuredMove(neckLn.b, height, !isTop, barSec(candles))],
       fill: [cap.a, cap.b, neckLn.b, neckLn.a],
       anchors: [pt(candles, p1.idx, p1.price), pt(candles, p2.idx, p2.price)],
       label: isTop ? "Double top" : "Double bottom",
@@ -450,22 +465,22 @@ function fitWedge(candles: HyperliquidCandle[], pivots: Pivot[], rising: boolean
   const lowDn = l1.price < l0.price * 0.998;
   if (rising && !(highUp && lowUp && l1.price - l0.price > h1.price - h0.price)) return null;
   if (!rising && !(highDn && lowDn && h0.price - h1.price > l0.price - l1.price)) return null;
-  const extra = 1;
+  const extra = 4;
   const upper = line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
   const lower = line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
-  if (rising && lower.b.price >= upper.b.price) return null;
-  if (!rising && lower.b.price >= upper.b.price) return null;
+  if (lower.b.price >= upper.b.price) return null;
   const height = Math.abs(h0.price - l0.price);
   const entry = rising ? lower.b.price : upper.b.price;
   const sl = rising ? Math.max(h0.price, h1.price) * 1.002 : Math.min(l0.price, l1.price) * 0.998;
   const tp = rising ? entry - height : entry + height;
+  const from = rising ? lower.b : upper.b;
   return {
     confidence: 55,
     entry,
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
-      lines: [upper, lower],
+      lines: [upper, lower, measuredMove(from, height, !rising, barSec(candles))],
       fill: [upper.a, upper.b, lower.b, lower.a],
       anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label: rising ? "Rising wedge" : "Falling wedge",
@@ -539,8 +554,11 @@ const DISPLAY: Record<string, string> = {
 export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: string): DetectedPattern[] {
   const slice = candles.slice(-Math.min(candles.length, 160));
   const names: PatternName[] = ["bear_flag", "bull_flag", "ascending_triangle", "descending_triangle", "symmetrical_triangle"];
-  if (timeframe !== "1m" && timeframe !== "3m" && timeframe !== "5m") {
-    names.push("head_and_shoulders", "inverse_head_and_shoulders", "double_top", "double_bottom", "rising_wedge", "falling_wedge");
+  if (timeframe !== "1m" && timeframe !== "3m" && timeframe !== "5m" && timeframe !== "15m") {
+    names.push("head_and_shoulders", "inverse_head_and_shoulders", "rising_wedge", "falling_wedge");
+  }
+  if (timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
+    names.push("double_top", "double_bottom");
   }
   const out: DetectedPattern[] = [];
   const price = lastPrice(slice);
@@ -573,8 +591,14 @@ export function refineWithTextbook(
   pattern: DetectedPattern,
   timeframe: string,
 ): DetectedPattern | null {
-  if (timeframe === "1m" || timeframe === "3m" || timeframe === "5m") {
-    if (pattern.name === "head_and_shoulders" || pattern.name === "inverse_head_and_shoulders") {
+  const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m";
+  if (scalp) {
+    if (
+      pattern.name === "head_and_shoulders" ||
+      pattern.name === "inverse_head_and_shoulders" ||
+      pattern.name === "double_top" ||
+      pattern.name === "double_bottom"
+    ) {
       return null;
     }
   }

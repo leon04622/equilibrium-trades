@@ -348,9 +348,10 @@ function listSignalsForChart(
 function classicPatternRank(name: string): number {
   const n = name.toLowerCase();
   if (n.includes("apex")) return 0;
-  if (n.includes("triangle") || n.includes("wedge")) return 5;
-  if (n.includes("head") || n.includes("double")) return 4;
-  if (n.includes("flag") || n.includes("pennant")) return 2;
+  if (n.includes("flag") || n.includes("pennant")) return 6;
+  if (n.includes("triangle")) return 5;
+  if (n.includes("wedge")) return 4;
+  if (n.includes("head") || n.includes("double")) return 2;
   return 1;
 }
 

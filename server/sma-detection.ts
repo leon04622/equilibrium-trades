@@ -827,6 +827,7 @@ function detectDoublePatternInWindow(
 }
 
 function detectDoublePattern(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
+  if (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m") return [];
   if (candles.length < 80) return [];
   const win = candles.slice(-Math.min(220, candles.length));
   const p = detectDoublePatternInWindow(win, isBullish, timeframe);

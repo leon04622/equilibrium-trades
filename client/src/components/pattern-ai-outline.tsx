@@ -130,8 +130,8 @@ export function PatternAiOutline({
       const b = toPx(chart, series, line.b);
       if (!a || !b) return;
       const role = line.role ?? "channel";
-      const color =
-        role === "target" ? "rgba(52, 211, 153, 0.95)" : role === "pole" ? stroke : stroke;
+      const color = role === "target" ? "rgba(56, 189, 248, 0.95)" : stroke;
+      const structure = role === "channel" || role === "neck" || role === "pole";
       nodes.push(
         <line
           key={`ln-${i}`}
@@ -140,8 +140,8 @@ export function PatternAiOutline({
           x2={b.x}
           y2={b.y}
           stroke={color}
-          strokeWidth={role === "pole" ? 2.2 : 1.7}
-          strokeDasharray={role === "pole" ? undefined : role === "target" ? "3 4" : "7 5"}
+          strokeWidth={structure ? 2.1 : 1.7}
+          strokeDasharray={structure ? undefined : "4 4"}
           strokeLinecap="round"
         />,
       );
