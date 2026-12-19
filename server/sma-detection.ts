@@ -394,6 +394,9 @@ function detectFlagPatternInFixedWindow(
 /** Same as sliding-window triangle/wedge logic: keep a forming offset when a higher-scoring breakout exists. */
 function detectFlagPatterns(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
   const live = detectLiveFlagAtRightEdge(candles, isBullish, timeframe);
+  if (timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
+    return live ? [live] : [];
+  }
   if (candles.length < 60) return live ? [live] : [];
   const maxOffset = Math.max(0, Math.min(candles.length - 60, 72));
   let best: DetectedPattern | null = null;
@@ -436,10 +439,15 @@ function detectLiveFlagAtRightEdge(
 ): DetectedPattern | null {
   const n = candles.length;
   if (n < 36) return null;
+  const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
+  const maxFlag = htf ? 12 : 26;
+  const minFlag = htf ? 5 : 8;
+  const maxPole = htf ? 14 : 26;
+  const minPole = htf ? 8 : 10;
   let best: DetectedPattern | null = null;
   let bestScore = -1;
-  for (let flagLen = 8; flagLen <= 26; flagLen += 2) {
-    for (let poleLen = 10; poleLen <= 26; poleLen += 2) {
+  for (let flagLen = minFlag; flagLen <= maxFlag; flagLen += 2) {
+    for (let poleLen = minPole; poleLen <= maxPole; poleLen += 2) {
       if (n < poleLen + flagLen) continue;
       const pole = candles.slice(n - flagLen - poleLen, n - flagLen);
       const flag = candles.slice(n - flagLen);
@@ -469,7 +477,15 @@ function evaluateLiveFlag(
   const poleHeight = poleTop - poleBottom;
   if (poleHeight <= 0) return null;
   const poleHeightPct = (poleHeight / (isBullish ? poleBottom : poleTop)) * 100;
-  if (poleHeightPct < thresholds.minMovePercent * 0.9) return null;
+  const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
+  const minPct = htf
+    ? timeframe === "1d"
+      ? 1.6
+      : timeframe === "4h"
+        ? 1.15
+        : 0.7
+    : thresholds.minMovePercent * 0.9;
+  if (poleHeightPct < minPct) return null;
   const poleStartC = parseFloat(pole[0]!.c);
   const poleEndC = parseFloat(pole[pole.length - 1]!.c);
   if (isBullish && poleEndC <= poleStartC) return null;
@@ -477,13 +493,13 @@ function evaluateLiveFlag(
   const flagHi = Math.max(...flag.map((c) => parseFloat(c.h)));
   const flagLo = Math.min(...flag.map((c) => parseFloat(c.l)));
   const flagRange = flagHi - flagLo;
-  if (flagRange / poleHeight > 0.72) return null;
+  if (flagRange / poleHeight > (htf ? 0.5 : 0.72)) return null;
   if (isBullish) {
     if (flagLo < poleBottom) return null;
-    if ((poleTop - flagLo) / poleHeight > 0.62) return null;
+    if ((poleTop - flagLo) / poleHeight > (htf ? 0.48 : 0.62)) return null;
   } else {
     if (flagHi > poleTop) return null;
-    if ((flagHi - poleBottom) / poleHeight > 0.62) return null;
+    if ((flagHi - poleBottom) / poleHeight > (htf ? 0.48 : 0.62)) return null;
   }
   const inside = currentPrice <= flagHi * 1.0015 && currentPrice >= flagLo * 0.9985;
   let status: DetectedPattern["status"] = inside ? "forming" : "breakout_pending";

@@ -166,6 +166,9 @@ export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[], time
         if (preLow < L.price * 0.992 && rally > drop) continue;
 
         const height = neckline - H.price;
+        if (height / Math.max(neckline, 1e-12) < 0.008) continue;
+        if (drop > (height / neckline) * 100 * 5) continue;
+        if (R.idx < slice.length - 28) continue;
         let status: DetectedPattern["status"] = "forming";
         if (currentPrice > neckline * 1.003) status = "breakout_confirmed";
         else if (currentPrice > neckline) status = "breakout_pending";

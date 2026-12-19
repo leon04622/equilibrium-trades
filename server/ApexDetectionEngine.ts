@@ -17,12 +17,12 @@ const MAX_FLAG = 28;
 /** Stricter than before: 0.24% pole moves were mostly noise; require a visible impulse + real flag channel. */
 function apexThresholds(timeframe: string) {
   const scalping = timeframe === "1m" || timeframe === "3m" || timeframe === "5m";
+  const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
   return {
-    impulseMinPct: scalping ? 0.42 : 0.58,
-    bodyRatioMin: scalping ? 0.54 : 0.6,
-    maxRetrace: scalping ? 0.58 : 0.48,
-    maxFlagSlopePct: scalping ? 0.38 : 0.28,
-    /** Loose pivots accepted almost any two swings as a “flag” — use strict descending highs / rising lows. */
+    impulseMinPct: scalping ? 0.42 : htf ? (timeframe === "1d" ? 1.8 : timeframe === "4h" ? 1.2 : 0.75) : 0.58,
+    bodyRatioMin: scalping ? 0.54 : htf ? 0.68 : 0.6,
+    maxRetrace: scalping ? 0.58 : htf ? 0.42 : 0.48,
+    maxFlagSlopePct: scalping ? 0.38 : htf ? 0.22 : 0.28,
     loosePivot: false,
   };
 }
@@ -267,10 +267,13 @@ export function runApexGeometricFlagScan(candles: HyperliquidCandle[], timeframe
     } | null = null;
 
     const len = candles.length;
-    const poleEndMin = Math.max(POLE_LEN, len - 72);
-    for (let flagLen = MAX_FLAG; flagLen >= MIN_FLAG; flagLen--) {
+    const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
+    const maxFlag = htf ? 12 : MAX_FLAG;
+    const poleEndMin = Math.max(POLE_LEN, len - (htf ? maxFlag + 4 : 36));
+    for (let flagLen = maxFlag; flagLen >= MIN_FLAG; flagLen--) {
       for (let poleEnd = len - 2; poleEnd >= poleEndMin; poleEnd--) {
         if (poleEnd + flagLen >= len) continue;
+        if (poleEnd + flagLen < len - 3) continue;
         const pole = candles.slice(poleEnd - POLE_LEN, poleEnd);
         const flag = candles.slice(poleEnd, poleEnd + flagLen);
         const tail = candles.slice(poleEnd + flagLen);
