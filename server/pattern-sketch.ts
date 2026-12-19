@@ -43,7 +43,10 @@ function twoTouchLine(
 ): PatternSketchLine {
   const a: PatternSketchPoint = { time: tAt(candles, i0), price: p0 };
   const b: PatternSketchPoint = { time: tAt(candles, i1), price: p1 };
-  const toTime = tAt(candles, candles.length - 1) + barStep(candles) * extraBars;
+  const step = barStep(candles);
+  const lastT = tAt(candles, candles.length - 1);
+  const live = lastT - b.time <= step * (extraBars + 6);
+  const toTime = live ? lastT + step * Math.min(extraBars, 3) : b.time + step * extraBars;
   return extendLine(a, b, toTime);
 }
 

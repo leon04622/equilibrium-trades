@@ -40,7 +40,7 @@ function headClearancePct(n: number): number {
  * Last-three-highs on a dump bounce is not a head and shoulders.
  */
 export function detectHeadAndShoulders(candles: HyperliquidCandle[], timeframe?: string): DetectedPattern | null {
-  if (timeframe === "1m" || timeframe === "3m") return null;
+  if (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m" || timeframe === "30m") return null;
   if (candles.length < 80) return null;
   const slice = candles.slice(-Math.min(220, candles.length));
   const { highs, lows } = findPivotHighsLows(slice, 4);
@@ -67,6 +67,7 @@ export function detectHeadAndShoulders(candles: HyperliquidCandle[], timeframe?:
         if ((Math.abs(L.price - R.price) / midSh) * 100 > evenPct) continue;
         if (H.price < rangeHigh * 0.996) continue;
         if (L.idx < 16) continue;
+        if (R.idx < slice.length - 12) continue;
 
         const troughs = lows.filter((l) => l.idx > L.idx && l.idx < R.idx);
         const leftT = troughs.filter((l) => l.idx > L.idx && l.idx < H.idx);
@@ -120,7 +121,7 @@ export function detectHeadAndShoulders(candles: HyperliquidCandle[], timeframe?:
 }
 
 export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[], timeframe?: string): DetectedPattern | null {
-  if (timeframe === "1m" || timeframe === "3m") return null;
+  if (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m" || timeframe === "30m") return null;
   if (candles.length < 80) return null;
   const slice = candles.slice(-Math.min(220, candles.length));
   const { highs, lows } = findPivotHighsLows(slice, 4);
@@ -147,6 +148,7 @@ export function detectInverseHeadAndShoulders(candles: HyperliquidCandle[], time
         if ((Math.abs(L.price - R.price) / midSh) * 100 > evenPct) continue;
         if (H.price > rangeLow * 1.004) continue;
         if (L.idx < 16) continue;
+        if (R.idx < slice.length - 12) continue;
 
         const peaks = highs.filter((h) => h.idx > L.idx && h.idx < R.idx);
         const leftP = peaks.filter((h) => h.idx > L.idx && h.idx < H.idx);
