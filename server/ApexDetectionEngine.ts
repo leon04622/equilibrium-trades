@@ -162,9 +162,8 @@ function buildBullFlag(
   const flagRange = flagHi - flagLo;
   const currentPrice = cClose(tail[tail.length - 1]);
   let status: DetectedPattern["status"] = "forming";
-  const recentHigh = Math.max(...tail.map(cHigh));
-  const breakoutPct = ((recentHigh - flagHi) / Math.max(flagHi, 1e-12)) * 100;
-  if (breakoutPct > thresholds.minBreakoutPercent) status = "breakout_confirmed";
+  const prev = tail.length >= 2 ? cClose(tail[tail.length - 2]!) : currentPrice;
+  if (currentPrice > flagHi * 1.004 && prev > flagHi * 1.004) status = "breakout_confirmed";
   else if (currentPrice > flagHi) status = "breakout_pending";
 
   const entryPrice = status === "breakout_confirmed" ? currentPrice : flagHi;
@@ -203,9 +202,8 @@ function buildBearFlag(
   const flagRange = flagHi - flagLo;
   const currentPrice = cClose(tail[tail.length - 1]);
   let status: DetectedPattern["status"] = "forming";
-  const recentLow = Math.min(...tail.map(cLow));
-  const breakoutPct = ((flagLo - recentLow) / Math.max(flagLo, 1e-12)) * 100;
-  if (breakoutPct > thresholds.minBreakoutPercent) status = "breakout_confirmed";
+  const prevBear = tail.length >= 2 ? cClose(tail[tail.length - 2]!) : currentPrice;
+  if (currentPrice < flagLo * 0.996 && prevBear < flagLo * 0.996) status = "breakout_confirmed";
   else if (currentPrice < flagLo) status = "breakout_pending";
 
   const entryPrice = status === "breakout_confirmed" ? currentPrice : flagLo;

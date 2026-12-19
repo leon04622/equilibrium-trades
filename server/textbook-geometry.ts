@@ -627,11 +627,33 @@ function fitForName(candles: HyperliquidCandle[], name: PatternName, timeframe =
   }
 }
 
+function lastTwoCloses(candles: HyperliquidCandle[]): [number, number] {
+  const a = px(candles[candles.length - 1]!, "c");
+  const b = px(candles[Math.max(0, candles.length - 2)]!, "c");
+  return [a, b];
+}
+
 function statusFromFit(candles: HyperliquidCandle[], name: PatternName, fit: Fit): DetectedPattern["status"] {
   const price = lastPrice(candles);
-  if (name === "bear_flag" || name === "descending_triangle" || name === "head_and_shoulders" || name === "double_top" || name === "rising_wedge") {
+  const flag =
+    name === "bull_flag" ||
+    name === "bear_flag" ||
+    name === "bullish_pennant" ||
+    name === "bearish_pennant";
+  const [c0, c1] = lastTwoCloses(candles);
+  if (name === "bear_flag" || name === "bearish_pennant" || name === "descending_triangle" || name === "head_and_shoulders" || name === "double_top" || name === "rising_wedge") {
+    if (flag) {
+      if (c0 < fit.entry * 0.996 && c1 < fit.entry * 0.996) return "breakout_confirmed";
+      if (price < fit.entry) return "breakout_pending";
+      return "forming";
+    }
     if (price < fit.entry * 0.9975) return "breakout_confirmed";
     if (price < fit.entry) return "breakout_pending";
+    return "forming";
+  }
+  if (flag) {
+    if (c0 > fit.entry * 1.004 && c1 > fit.entry * 1.004) return "breakout_confirmed";
+    if (price > fit.entry) return "breakout_pending";
     return "forming";
   }
   if (price > fit.entry * 1.0025) return "breakout_confirmed";
@@ -680,9 +702,26 @@ export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: 
       takeProfit: fit.takeProfit,
       breakoutLevel: fit.entry,
       currentPrice: price,
-      confidence: status === "forming" ? fit.confidence : fit.confidence + 12,
+      confidence: status === "forming" ? fit.confidence + 8 : fit.confidence,
       sketch: fit.sketch,
     });
+    if (
+      (name === "bull_flag" || name === "bear_flag") &&
+      status !== "forming"
+    ) {
+      out.push({
+        name,
+        displayName: DISPLAY[name] ?? name,
+        status: "forming",
+        entryPrice: fit.entry,
+        stopLoss: fit.stopLoss,
+        takeProfit: fit.takeProfit,
+        breakoutLevel: fit.entry,
+        currentPrice: price,
+        confidence: fit.confidence + 10,
+        sketch: fit.sketch,
+      });
+    }
   }
   return out;
 }

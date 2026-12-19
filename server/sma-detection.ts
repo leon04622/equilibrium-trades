@@ -503,9 +503,12 @@ function evaluateLiveFlag(
     if (currentPrice > poleTop * 0.998) return null;
   }
   const inside = currentPrice <= flagHi * 1.0015 && currentPrice >= flagLo * 0.9985;
-  let status: DetectedPattern["status"] = inside ? "forming" : "breakout_pending";
-  if (isBullish && currentPrice > flagHi * 1.0025) status = "breakout_confirmed";
-  if (!isBullish && currentPrice < flagLo * 0.9975) status = "breakout_confirmed";
+  let status: DetectedPattern["status"] = "forming";
+  const prevC = parseFloat(flag[Math.max(0, flag.length - 2)]!.c);
+  if (isBullish && currentPrice > flagHi * 1.004 && prevC > flagHi * 1.004) status = "breakout_confirmed";
+  else if (!isBullish && currentPrice < flagLo * 0.996 && prevC < flagLo * 0.996) status = "breakout_confirmed";
+  else if (isBullish && currentPrice > flagHi) status = "breakout_pending";
+  else if (!isBullish && currentPrice < flagLo) status = "breakout_pending";
   if (inside) status = "forming";
   const entryPrice = isBullish ? flagHi : flagLo;
   const stopLoss = isBullish ? flagLo - flagRange * 0.1 : flagHi + flagRange * 0.1;

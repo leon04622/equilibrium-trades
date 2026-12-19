@@ -70,8 +70,9 @@ function scoreCandidate(p: DetectedPattern, volumeOk: boolean): number {
   let s = 220 + p.confidence;
   if (structural !== "neutral") s += 24;
   if (volumeOk) s += 18;
-  if (p.status === "breakout_confirmed") s += 45;
-  else if (p.status === "breakout_pending") s += 25;
+  if (p.status === "forming") s += 48;
+  else if (p.status === "breakout_pending") s += 22;
+  else if (p.status === "breakout_confirmed") s += 8;
   return s;
 }
 
