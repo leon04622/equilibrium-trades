@@ -173,7 +173,8 @@ export function PatternAiOutline({
       const b = toPx(chart, series, line.b, candleTimes);
       if (!a || !b) return;
       const role = line.role ?? "channel";
-      const color = role === "target" ? "rgba(56, 189, 248, 0.95)" : stroke;
+      const isTarget = role === "target";
+      const color = isTarget ? "rgba(56, 189, 248, 0.98)" : stroke;
       const structure = role === "channel" || role === "neck" || role === "pole";
       nodes.push(
         <line
@@ -183,11 +184,31 @@ export function PatternAiOutline({
           x2={b.x}
           y2={b.y}
           stroke={color}
-          strokeWidth={structure ? 2.1 : 1.7}
-          strokeDasharray={structure ? undefined : "4 4"}
+          strokeWidth={isTarget ? 2.4 : structure ? 2.15 : 1.7}
+          strokeDasharray={structure || isTarget ? undefined : "4 4"}
           strokeLinecap="round"
         />,
       );
+      if (isTarget) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len;
+        const uy = dy / len;
+        const px = -uy;
+        const py = ux;
+        const tip = 11;
+        const half = 4.5;
+        const bx = b.x - ux * tip;
+        const by = b.y - uy * tip;
+        nodes.push(
+          <polygon
+            key={`arr-${i}`}
+            points={`${b.x},${b.y} ${bx + px * half},${by + py * half} ${bx - px * half},${by - py * half}`}
+            fill={color}
+          />,
+        );
+      }
     });
 
     (sketch.anchors ?? []).forEach((pt, i) => {
@@ -199,29 +220,24 @@ export function PatternAiOutline({
     });
 
     const w = chart.timeScale().width();
-    const lastChannel = [...sketch.lines].reverse().find((ln) => ln.role === "channel" || ln.role === "neck") ?? sketch.lines[sketch.lines.length - 1];
-    const origin = lastChannel ? toPx(chart, series, lastChannel.b, candleTimes) : null;
-    const x1 = origin ? origin.x : Math.max(w * 0.62, 40);
-    const x2 = Math.min(w - 8, x1 + 90);
     (sketch.levels ?? []).forEach((lvl, i) => {
+      if (lvl.role === "entry") return;
       const y = series.priceToCoordinate(lvl.price);
       if (y == null || !Number.isFinite(y)) return;
-      const color =
-        lvl.role === "tp" ? "rgba(52, 211, 153, 0.95)" : lvl.role === "sl" ? "rgba(248, 113, 113, 0.95)" : "rgba(250, 204, 21, 0.9)";
+      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.95)" : "rgba(248, 113, 113, 0.95)";
       nodes.push(
         <line
           key={`lvl-${i}`}
-          x1={x1}
+          x1={8}
           y1={y}
-          x2={x2}
+          x2={w - 8}
           y2={y}
           stroke={color}
-          strokeWidth={lvl.role === "entry" ? 1.1 : 1.6}
-          strokeDasharray={lvl.role === "entry" ? "3 5" : "6 4"}
+          strokeWidth={1.55}
         />,
         <text
           key={`lvl-lbl-${i}`}
-          x={x2}
+          x={w - 10}
           y={y - 4}
           textAnchor="end"
           fill={color}
