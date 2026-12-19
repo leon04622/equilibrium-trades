@@ -1,4 +1,5 @@
-import type { PatternSketch, PatternSketchLine, PatternSketchPoint } from "@shared/pattern-sketch";
+import type { PatternSketch, PatternSketchPoint } from "@shared/pattern-sketch";
+import type { IChartApi, Logical, Time } from "lightweight-charts";
 
 export type OutlineCandle = {
   t: number;
@@ -7,125 +8,20 @@ export type OutlineCandle = {
   c?: number | string;
 };
 
-function num(v: number | string | undefined): number {
-  const n = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : 0;
-}
-
 export function candleTimeSec(t: number): number {
   if (!Number.isFinite(t) || t <= 0) return 0;
   return t > 1e12 ? Math.floor(t / 1000) : Math.floor(t);
 }
 
-function tAt(c: OutlineCandle): number {
-  return candleTimeSec(c.t);
-}
-
-function barStep(candles: OutlineCandle[]): number {
-  if (candles.length < 2) return 60;
-  return Math.max(1, tAt(candles[candles.length - 1]!) - tAt(candles[candles.length - 2]!));
-}
-
-function extendTwo(
-  a: PatternSketchPoint,
-  b: PatternSketchPoint,
-  toTime: number,
-): PatternSketchLine {
-  const dt = b.time - a.time;
-  if (dt === 0) return { a, b: { time: toTime, price: b.price } };
-  const slope = (b.price - a.price) / dt;
-  return { a, b: { time: toTime, price: a.price + slope * (toTime - a.time) } };
-}
-
-function horizontal(t0: number, t1: number, price: number): PatternSketchLine {
-  return { a: { time: t0, price }, b: { time: t1, price } };
-}
-
-function findSwings(candles: OutlineCandle[], lookback = 4) {
-  const highs: { idx: number; price: number }[] = [];
-  const lows: { idx: number; price: number }[] = [];
-  for (let i = lookback; i < candles.length - lookback; i++) {
-    const h = num(candles[i]!.h);
-    const l = num(candles[i]!.l);
-    let isH = true;
-    let isL = true;
-    for (let j = 1; j <= lookback; j++) {
-      if (num(candles[i - j]!.h) >= h || num(candles[i + j]!.h) >= h) isH = false;
-      if (num(candles[i - j]!.l) <= l || num(candles[i + j]!.l) <= l) isL = false;
-    }
-    if (isH) highs.push({ idx: i, price: h });
-    if (isL) lows.push({ idx: i, price: l });
-  }
-  return { highs, lows };
-}
-
-function normalizeName(patternName: string): string {
-  return patternName.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
-}
-
-/** Textbook two-touch reconstruction if the API sketch is missing. */
+/** The server owns pattern identity and geometry. A missing sketch (including
+ * an SMA crossover) is not evidence of a channel in the last 140 bars. */
 export function buildPatternOutlineFromCandles(
   candles: OutlineCandle[],
   patternName: string,
+  sketch?: PatternSketch | null,
 ): PatternSketch | null {
-  if (candles.length < 30) return null;
-  const name = normalizeName(patternName);
-  const slice = candles.slice(-140);
-  const { highs, lows } = findSwings(slice, 4);
-  if (highs.length < 2 || lows.length < 2) return null;
-  const h0 = highs[Math.max(0, highs.length - 3)]!;
-  const h1 = highs[highs.length - 1]!;
-  const l0 = lows[Math.max(0, lows.length - 3)]!;
-  const l1 = lows[lows.length - 1]!;
-  const tEnd = tAt(slice[slice.length - 1]!) + barStep(slice) * 6;
-
-  // Double top/bottom must come from the detector (even closes + prior trend).
-  // Do not invent a box from the last two swings — that is what painted false 5m "double tops".
-  if (name.includes("double top") || name.includes("double bottom")) return null;
-  if (name.includes("head and shoulder")) return null;
-  if (name.includes("flag") || name.includes("pennant")) return null;
-
-  if (name.includes("ascending triangle")) {
-    const res = Math.max(h0.price, h1.price);
-    const upper = horizontal(tAt(slice[h0.idx]!), tEnd, res);
-    const lower = extendTwo(
-      { time: tAt(slice[l0.idx]!), price: l0.price },
-      { time: tAt(slice[l1.idx]!), price: l1.price },
-      tEnd,
-    );
-    return { lines: [upper, lower], fill: [upper.a, upper.b, lower.b, lower.a], label: "Ascending triangle" };
-  }
-  if (name.includes("descending triangle")) {
-    const sup = Math.min(l0.price, l1.price);
-    const lower = horizontal(tAt(slice[l0.idx]!), tEnd, sup);
-    const upper = extendTwo(
-      { time: tAt(slice[h0.idx]!), price: h0.price },
-      { time: tAt(slice[h1.idx]!), price: h1.price },
-      tEnd,
-    );
-    return { lines: [upper, lower], fill: [upper.a, upper.b, lower.b, lower.a], label: "Descending triangle" };
-  }
-
-  const upper = extendTwo(
-    { time: tAt(slice[h0.idx]!), price: h0.price },
-    { time: tAt(slice[h1.idx]!), price: h1.price },
-    tEnd,
-  );
-  const lower = extendTwo(
-    { time: tAt(slice[l0.idx]!), price: l0.price },
-    { time: tAt(slice[l1.idx]!), price: l1.price },
-    tEnd,
-  );
-  return {
-    lines: [upper, lower],
-    fill: [upper.a, upper.b, lower.b, lower.a],
-    anchors: [
-      { time: tAt(slice[h0.idx]!), price: h0.price },
-      { time: tAt(slice[h1.idx]!), price: h1.price },
-      { time: tAt(slice[l0.idx]!), price: l0.price },
-      { time: tAt(slice[l1.idx]!), price: l1.price },
-    ],
-  };
+  if (!sketch || sketch.lines.length < 2 || /crossover/i.test(patternName)) return null;
+  return snapSketchToCandleTimes(sketch, candles);
 }
 
 export function snapSketchToCandleTimes(
@@ -133,37 +29,39 @@ export function snapSketchToCandleTimes(
   candles: OutlineCandle[],
 ): PatternSketch {
   const times = candles.map((c) => candleTimeSec(c.t)).filter((t) => t > 0);
-  if (times.length < 2) return sketch;
-  const snapOne = (t: number, minT?: number) => {
-    let best = times[0]!;
-    let bestD = Math.abs(t - best);
-    for (const x of times) {
-      if (minT != null && x < minT) continue;
-      const d = Math.abs(t - x);
-      if (d < bestD) {
-        best = x;
-        bestD = d;
-      }
+  const last = times.at(-1) ?? 0;
+  const snap = (p: PatternSketchPoint): PatternSketchPoint => {
+    const time = candleTimeSec(p.time);
+    if (time >= last || times.length < 2) return { ...p, time };
+    let lo = 0;
+    let hi = times.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (times[mid]! < time) lo = mid + 1;
+      else hi = mid;
     }
-    return best;
-  };
-  const snapPt = (p: PatternSketchPoint, minT?: number): PatternSketchPoint => ({
-    time: snapOne(p.time, minT),
-    price: p.price,
-  });
-  const lastT = times[times.length - 1]!;
-  const snapKeepFuture = (p: PatternSketchPoint, minT?: number): PatternSketchPoint => {
-    if (p.time > lastT) return p;
-    return snapPt(p, minT);
+    const nearest = lo > 0 && time - times[lo - 1]! <= times[lo]! - time ? lo - 1 : lo;
+    return { ...p, time: times[nearest]! };
   };
   return {
     ...sketch,
-    lines: sketch.lines.map((ln) => {
-      const a = snapKeepFuture(ln.a);
-      const b = snapKeepFuture(ln.b, a.time + 1);
-      return { ...ln, a, b };
-    }),
-    fill: sketch.fill?.map((p) => snapKeepFuture(p)),
-    anchors: sketch.anchors?.map((p) => snapKeepFuture(p)),
+    lines: sketch.lines.map((line) => ({ ...line, a: snap(line.a), b: snap(line.b) })),
+    fill: sketch.fill?.map(snap),
+    anchors: sketch.anchors?.map(snap),
   };
+}
+
+/** Lightweight Charts has no timestamp entries in the blank future margin.
+ * Project from the final logical index so zoom/pan preserve the arrow's span. */
+export function sketchTimeCoordinate(
+  scale: Pick<ReturnType<IChartApi["timeScale"]>, "timeToCoordinate" | "timeToIndex" | "logicalToCoordinate">,
+  time: number,
+  candles: OutlineCandle[],
+): number | null {
+  const last = candleTimeSec(candles.at(-1)?.t ?? 0);
+  if (time <= last || candles.length < 2) return scale.timeToCoordinate(time as Time);
+  const step = last - candleTimeSec(candles.at(-2)!.t);
+  const index = scale.timeToIndex(last as Time);
+  if (index == null || step <= 0) return null;
+  return scale.logicalToCoordinate((index + (time - last) / step) as Logical);
 }

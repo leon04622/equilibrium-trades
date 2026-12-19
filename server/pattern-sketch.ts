@@ -26,30 +26,6 @@ function barStep(candles: HyperliquidCandle[]): number {
   return Math.max(1, a - b);
 }
 
-function extendLine(a: PatternSketchPoint, b: PatternSketchPoint, toTime: number): PatternSketchLine {
-  const dt = b.time - a.time;
-  if (dt === 0) return { a, b: { time: toTime, price: b.price } };
-  const slope = (b.price - a.price) / dt;
-  return { a, b: { time: toTime, price: a.price + slope * (toTime - a.time) } };
-}
-
-function twoTouchLine(
-  candles: HyperliquidCandle[],
-  i0: number,
-  p0: number,
-  i1: number,
-  p1: number,
-  extraBars = 6,
-): PatternSketchLine {
-  const a: PatternSketchPoint = { time: tAt(candles, i0), price: p0 };
-  const b: PatternSketchPoint = { time: tAt(candles, i1), price: p1 };
-  const step = barStep(candles);
-  const lastT = tAt(candles, candles.length - 1);
-  const live = lastT - b.time <= step * (extraBars + 6);
-  const toTime = live ? lastT + step * Math.min(extraBars, 3) : b.time + step * extraBars;
-  return extendLine(a, b, toTime);
-}
-
 function horizontalLine(
   candles: HyperliquidCandle[],
   i0: number,
@@ -87,68 +63,110 @@ export function withTradeLevels(
   return { ...sketch, levels };
 }
 
-/** Ascending: flat resistance + rising support. Descending: falling resistance + flat support. Symmetrical: both slope in. */
-export function sketchTriangle(
+export type ChannelKind = "ascending" | "descending" | "symmetrical" | "rising" | "falling";
+
+/** Both edges must describe the same recent stretch of candles. Compare gaps
+ * at common x coordinates, not high and low prices from different bars. */
+export function sketchConvergence(
   candles: HyperliquidCandle[],
   highs: Swing[],
   lows: Swing[],
-  kind: "ascending" | "descending" | "symmetrical",
+  kind: ChannelKind,
+  typicalRange: number,
 ): PatternSketch | undefined {
   if (highs.length < 2 || lows.length < 2 || candles.length === 0) return undefined;
   const h0 = highs[0]!;
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[0]!;
   const l1 = lows[lows.length - 1]!;
-  const extra = 2;
-  let upper: PatternSketchLine;
-  let lower: PatternSketchLine;
-  if (kind === "ascending") {
-    const res = Math.max(...highs.map((h) => h.price));
-    upper = horizontalLine(candles, h0.idx, Math.max(h1.idx, l1.idx), res, extra);
-    lower = twoTouchLine(candles, l0.idx, l0.price, l1.idx, l1.price, extra);
-  } else if (kind === "descending") {
-    const sup = Math.min(...lows.map((l) => l.price));
-    lower = horizontalLine(candles, l0.idx, Math.max(h1.idx, l1.idx), sup, extra);
-    upper = twoTouchLine(candles, h0.idx, h0.price, h1.idx, h1.price, extra);
-  } else {
-    upper = twoTouchLine(candles, h0.idx, h0.price, h1.idx, h1.price, extra);
-    lower = twoTouchLine(candles, l0.idx, l0.price, l1.idx, l1.price, extra);
+  const end = candles.length - 1;
+  const start = Math.min(h0.idx, l0.idx);
+  const span = end - start;
+  const wedge = kind === "rising" || kind === "falling";
+  if (span < (wedge ? 18 : 14) || span > 56) return undefined;
+  // H-L-L-H can just be a dump and recovery. Require a complete return
+  // to each rail in turn (H-L-H-L or its mirror), with both rails current.
+  if ((h0.idx - l0.idx) * (h1.idx - l1.idx) <= 0 || Math.abs(h0.idx - l0.idx) > span * 0.38) return undefined;
+  if (Math.min(h1.idx - h0.idx, l1.idx - l0.idx) < Math.max(wedge ? 10 : 7, span * 0.4)) return undefined;
+  if (end - Math.max(h1.idx, l1.idx) > 6 || end - Math.min(h1.idx, l1.idx) > Math.min(10, span * 0.4)) return undefined;
+  if (Math.min(h1.idx, l1.idx) <= Math.max(h0.idx, l0.idx)) return undefined;
+
+  const dh = h1.price - h0.price;
+  const dl = l1.price - l0.price;
+  const scale = (h0.price + l0.price) / 2;
+  const tilt = Math.max(typicalRange, scale * (wedge ? 0.0018 : 0.0008));
+  const flat = Math.max(typicalRange * 0.5, scale * 0.00045);
+  if (kind === "rising" && (dh < tilt || dl < tilt)) return undefined;
+  if (kind === "falling" && (dh > -tilt || dl > -tilt)) return undefined;
+  if (kind === "ascending" && (Math.abs(dh) > flat || dl < tilt)) return undefined;
+  if (kind === "descending" && (Math.abs(dl) > flat || dh > -tilt)) return undefined;
+  if (kind === "symmetrical" && (dh > -tilt || dl < tilt)) return undefined;
+
+  const slopeH = kind === "ascending" ? 0 : dh / (h1.idx - h0.idx);
+  const slopeL = kind === "descending" ? 0 : dl / (l1.idx - l0.idx);
+  if (slopeL <= slopeH) return undefined;
+  const top = (i: number) => h0.price + (kind === "ascending" ? dh / 2 : slopeH * (i - h0.idx));
+  const bottom = (i: number) => l0.price + (kind === "descending" ? dl / 2 : slopeL * (i - l0.idx));
+  const width = top(start) - bottom(start);
+  const remaining = top(end) - bottom(end);
+  if (width < Math.max(typicalRange * 2.4, scale * (wedge ? 0.003 : 0.0015))) return undefined;
+  if (remaining < Math.max(typicalRange * 0.55, width * 0.15) || remaining > width * 0.8) return undefined;
+  if (wedge && Math.min(Math.abs(dh), Math.abs(dl)) < width * 0.14) return undefined;
+
+  // A couple of wicks can probe the rails. Don't draw through bodies or a
+  // previous dump. Only the final two candles can be breaking the structure.
+  const tolerance = Math.max(typicalRange * 0.35, width * 0.035);
+  let probes = 0;
+  for (let i = start; i <= end; i++) {
+    const bar = candles[i]!;
+    const hi = top(i);
+    const lo = bottom(i);
+    const close = Number(bar.c);
+    const above = close > hi + tolerance;
+    const below = close < lo - tolerance;
+    if (above || below) {
+      if (i < end - 1 || Math.max(close - hi, lo - close) > width * 0.5) return undefined;
+      if (above && (kind === "rising" || kind === "descending")) return undefined;
+      if (below && (kind === "falling" || kind === "ascending")) return undefined;
+    }
+    if (i < end - 1) {
+      const pierce = Math.max(Number(bar.h) - hi, lo - Number(bar.l));
+      if (pierce > tolerance * 3 || (pierce > tolerance && ++probes > span * 0.12)) return undefined;
+    }
   }
+  const edge = (price: (i: number) => number): PatternSketchLine => ({
+    a: { time: tAt(candles, start), price: price(start) },
+    b: { time: tAt(candles, end), price: price(end) },
+    role: "channel",
+  });
   return {
-    lines: [upper, lower],
-    fill: fillOf(upper, lower),
-    anchors: [
-      ...highs.map((h) => ({ time: tAt(candles, h.idx), price: h.price })),
-      ...lows.map((l) => ({ time: tAt(candles, l.idx), price: l.price })),
-    ],
-    label: kind === "ascending" ? "Ascending triangle" : kind === "descending" ? "Descending triangle" : "Symmetrical triangle",
+    lines: [edge(top), edge(bottom)],
+    anchors: [h0, h1, l0, l1].map(({ idx, price }) => ({ time: tAt(candles, idx), price })),
+    label: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${wedge ? "wedge" : "triangle"}`,
   };
 }
 
-/** Rising: both up, lower steeper. Falling: both down, upper steeper. Two-touch lines, not a regression. */
+export function medianRange(candles: HyperliquidCandle[], look = 48): number {
+  const ranges = candles.slice(-look).map((c) => Number(c.h) - Number(c.l)).sort((a, b) => a - b);
+  return ranges[Math.floor(ranges.length / 2)] ?? 0;
+}
+
+export function sketchTriangle(
+  candles: HyperliquidCandle[],
+  highs: Swing[],
+  lows: Swing[],
+  kind: "ascending" | "descending" | "symmetrical",
+): PatternSketch | undefined {
+  return sketchConvergence(candles, highs, lows, kind, medianRange(candles));
+}
+
 export function sketchWedge(
   candles: HyperliquidCandle[],
   highs: Swing[],
   lows: Swing[],
   kind: "rising" | "falling",
 ): PatternSketch | undefined {
-  if (highs.length < 2 || lows.length < 2) return undefined;
-  const h0 = highs[0]!;
-  const h1 = highs[highs.length - 1]!;
-  const l0 = lows[0]!;
-  const l1 = lows[lows.length - 1]!;
-  const extra = 2;
-  const upper = twoTouchLine(candles, h0.idx, h0.price, h1.idx, h1.price, extra);
-  const lower = twoTouchLine(candles, l0.idx, l0.price, l1.idx, l1.price, extra);
-  return {
-    lines: [upper, lower],
-    fill: fillOf(upper, lower),
-    anchors: [
-      ...highs.map((h) => ({ time: tAt(candles, h.idx), price: h.price })),
-      ...lows.map((l) => ({ time: tAt(candles, l.idx), price: l.price })),
-    ],
-    label: kind === "rising" ? "Rising wedge" : "Falling wedge",
-  };
+  return sketchConvergence(candles, highs, lows, kind, medianRange(candles));
 }
 
 function extremeBar(candles: HyperliquidCandle[], mode: "high" | "low"): Swing | null {
@@ -165,35 +183,14 @@ function extremeBar(candles: HyperliquidCandle[], mode: "high" | "low"): Swing |
   return Number.isFinite(price) ? { idx, price } : null;
 }
 
-function fractalPivots(candles: HyperliquidCandle[], lookback = 2) {
-  const highs: Swing[] = [];
-  const lows: Swing[] = [];
-  for (let i = lookback; i < candles.length - lookback; i++) {
-    const h = parseFloat(candles[i]!.h);
-    const l = parseFloat(candles[i]!.l);
-    let isH = true;
-    let isL = true;
-    for (let j = 1; j <= lookback; j++) {
-      if (parseFloat(candles[i - j]!.h) >= h || parseFloat(candles[i + j]!.h) >= h) isH = false;
-      if (parseFloat(candles[i - j]!.l) <= l || parseFloat(candles[i + j]!.l) <= l) isL = false;
-    }
-    if (isH) highs.push({ idx: i, price: h });
-    if (isL) lows.push({ idx: i, price: l });
-  }
-  return { highs, lows };
-}
-
-/**
- * Crypto Lifer flag: the pole *ends at the flag base* (bear: bottom-left of the
- * parallelogram; bull: top-left). TP = pole height from the trigger. SL = far side of flag.
- */
-export function sketchFlagChannel(
+/** Draw the whole coil, including any consolidation the candidate detector
+ * grouped with the pole. The last two closes may be testing/breaking the cap. */
+export function flagGeometry(
   pole: HyperliquidCandle[],
   flag: HyperliquidCandle[],
   bullish: boolean,
-  trade?: { stopLoss: number; takeProfit: number; entry: number },
-): PatternSketch | undefined {
-  if (pole.length < 2 || flag.length < 3) return undefined;
+): { sketch: PatternSketch; entry: number; stopLoss: number; takeProfit: number } | undefined {
+  if (pole.length < 2) return undefined;
   const poleHi = extremeBar(pole, "high");
   const poleLo = extremeBar(pole, "low");
   if (!poleHi || !poleLo) return undefined;
@@ -201,58 +198,80 @@ export function sketchFlagChannel(
   const end = bullish ? poleHi : poleLo;
   if (end.idx <= start.idx) return undefined;
 
-  const step = barStep(flag);
-  const tFlag0 = tAt(flag, 0);
-  const tLast = tAt(flag, flag.length - 1);
-  const tFlagN = tLast + step * 3;
-  const leftN = Math.max(3, Math.floor(flag.length * 0.4));
-  const rightN = Math.max(3, Math.floor(flag.length * 0.4));
-  const left = flag.slice(0, leftN);
-  const right = flag.slice(-rightN);
-  const leftHi = Math.max(...left.map((c) => parseFloat(c.h)));
-  const leftLo = Math.min(...left.map((c) => parseFloat(c.l)));
-  const rightHi = Math.max(...right.map((c) => parseFloat(c.h)));
-  const rightLo = Math.min(...right.map((c) => parseFloat(c.l)));
-  const upper: PatternSketchLine = bullish
-    ? { a: { time: tFlag0, price: leftHi }, b: { time: tFlagN, price: leftHi }, role: "channel" }
-    : {
-        a: { time: tFlag0, price: leftHi },
-        b: { time: tFlagN, price: rightHi <= leftHi ? rightHi : leftHi },
-        role: "channel",
-      };
-  const lower: PatternSketchLine = bullish
-    ? { a: { time: tFlag0, price: leftLo }, b: { time: tFlagN, price: rightLo }, role: "channel" }
-    : { a: { time: tFlag0, price: leftLo }, b: { time: tFlagN, price: leftLo }, role: "channel" };
-  const trigger = { time: tLast + step, price: bullish ? leftHi : leftLo };
-  const poleH = Math.abs(end.price - start.price);
-  const tp =
-    trade && Number.isFinite(trade.takeProfit)
-      ? trade.takeProfit
-      : bullish
-        ? trigger.price + poleH
-        : trigger.price - poleH;
-  const sl =
-    trade && Number.isFinite(trade.stopLoss)
-      ? trade.stopLoss
-      : bullish
-        ? start.price * 0.9975
-        : start.price * 1.0015;
-  const lines: PatternSketchLine[] = [
-    upper,
-    lower,
-    {
-      a: trigger,
-      b: { time: trigger.time + step * 8, price: tp },
-      role: "target",
-    },
-  ];
-  return withTradeLevels(
-    {
-      lines,
-      label: bullish ? "Bull flag" : "Bear flag",
-    },
-    { stopLoss: sl, takeProfit: tp, entry: trigger.price },
-  );
+  const coil = pole.slice(end.idx + 1).concat(flag);
+  if (coil.length < 12) return undefined;
+  const body = coil.slice(0, -2);
+  const width = extremeBar(body, "high")!.price - extremeBar(body, "low")!.price;
+  const height = poleHi.price - poleLo.price;
+  const typical = medianRange(body);
+  if (width <= 0 || width < typical * 1.45 || width > height * 0.7) return undefined;
+  const t0 = tAt(pole, end.idx);
+  const step = barStep(coil);
+  const t1 = tAt(coil, coil.length - 1) + step;
+  const left = Math.ceil(body.length * 0.4);
+  const right = body.length - left;
+  const rail = (upper: boolean): PatternSketchLine => {
+    const side = upper ? "high" : "low";
+    const sign = upper ? 1 : -1;
+    const first = extremeBar(body.slice(0, left), side)!;
+    const last = extremeBar(body.slice(right), side)!;
+    const change = last.price - first.price;
+    // Use actual touch indices for slope, then shift the line out just enough
+    // to contain all closes and all but isolated wick probes across the coil.
+    const flat = upper === bullish && sign * change >= -width * 0.22;
+    const slope = flat ? 0 : change / (right + last.idx - first.idx);
+    const intercepts = body.map((c, i) => sign * (Number(upper ? c.h : c.l) - slope * (i + 1)));
+    intercepts.sort((a, b) => b - a);
+    const intercept = sign * Math.max(
+      intercepts[Math.floor(body.length * 0.04)]!,
+      ...body.map((c, i) => sign * (Number(c.c) - slope * (i + 1))),
+    );
+    return {
+      a: { time: t0, price: intercept },
+      b: { time: t1, price: intercept + slope * (coil.length + 1) },
+      role: "channel",
+    };
+  };
+  const upper = rail(true);
+  const lower = rail(false);
+  const opening = upper.a.price - lower.a.price;
+  const closing = upper.b.price - lower.b.price;
+  if (opening < width * 0.42 || opening > width * 1.45 || closing < typical * 0.45 || closing > opening * 1.35) return undefined;
+  const trigger = bullish ? upper.b : lower.b;
+  const entry = trigger.price;
+  const stopLoss = start.price * (bullish ? 0.9975 : 1.0015);
+  const takeProfit = entry + (bullish ? height : -height);
+  const lastClose = Number(coil[coil.length - 1]!.c);
+  const opposite = bullish ? lower : upper;
+  const invalidation = opposite.b.price - (opposite.b.price - opposite.a.price) / (coil.length + 1);
+  const tolerance = Math.min(width * 0.08, typical * 0.45);
+  if (bullish ? lastClose < invalidation - tolerance || lastClose >= takeProfit
+              : lastClose > invalidation + tolerance || lastClose <= takeProfit) return undefined;
+  if (takeProfit <= 0) return undefined;
+  const sketch: PatternSketch = {
+    lines: [
+      { a: { time: tAt(pole, start.idx), price: start.price }, b: { time: t0, price: end.price }, role: "pole" },
+      upper,
+      lower,
+      { a: trigger, b: { time: t1 + step * 8, price: takeProfit }, role: "target" },
+    ],
+    label: bullish ? "Bull flag" : "Bear flag",
+    levels: [
+      { price: entry, label: "Trigger", role: "entry" },
+      { price: stopLoss, label: "SL", role: "sl" },
+      { price: takeProfit, label: "TP", role: "tp" },
+    ],
+  };
+  return { sketch, entry, stopLoss, takeProfit };
+}
+
+export function sketchFlagChannel(
+  pole: HyperliquidCandle[],
+  flag: HyperliquidCandle[],
+  bullish: boolean,
+  _trade?: { stopLoss: number; takeProfit: number; entry: number },
+): PatternSketch | undefined {
+  return flagGeometry(pole, flag, bullish)?.sketch;
 }
 
 export function sketchHeadAndShoulders(

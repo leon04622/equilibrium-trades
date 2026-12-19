@@ -16,7 +16,8 @@ import pLimit from "p-limit";
 import { HyperliquidCandle } from "./hyperliquid";
 import { getBinanceUsdtCandles } from "./binance-usdt-candles";
 import type { PatternSketch } from "@shared/pattern-sketch";
-import { sketchDouble, sketchFlagChannel, sketchTriangle, sketchWedge, withTradeLevels } from "./pattern-sketch";
+import { sketchDouble, sketchTriangle, sketchWedge, withTradeLevels } from "./pattern-sketch";
+import { detectTextbookPatterns, supportsReversals } from "./textbook-geometry";
 
 const DEFAULT_SCAN_TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -85,9 +86,6 @@ export function getThresholds(timeframe: string) {
   return thresholds[timeframe] || thresholds["1h"];
 }
 
-/** Only these TFs use looser flag geometry (noise on 1m–5m). Was incorrectly set to *all* TFs, which made 4h/1d use scalping tolerances and produced many false bull/bear flags. */
-const SHORT_SCAN_TFS = new Set(["1m", "3m", "5m"]);
-
 /** Breakouts / pending formations rank above “forming only”; then higher confidence. */
 export function sortPatternCandidatesByActionability(patterns: DetectedPattern[]): void {
   patterns.sort((a, b) => {
@@ -104,11 +102,6 @@ export function patternsLooselyEqual(a: DetectedPattern, b: DetectedPattern): bo
     a.name === b.name &&
     Math.abs(a.entryPrice - b.entryPrice) / Math.max(Math.abs(a.entryPrice), 1e-12) < 0.003
   );
-}
-
-function flagPatternScore(p: DetectedPattern): number {
-  const tier = p.status === "breakout_confirmed" ? 300 : p.status === "breakout_pending" ? 200 : 100;
-  return tier + p.confidence;
 }
 
 function patternActionabilityScore(p: DetectedPattern): number {
@@ -227,304 +220,6 @@ function findSwingPoints(candles: HyperliquidCandle[], lookback: number = 5): { 
   }
   
   return { highs, lows };
-}
-
-// Detect Bull/Bear Flag patterns on a fixed 60-candle window
-//   Candles  0-25: POLE (sharp impulse)
-//   Candles 25-50: FLAG consolidation (counter-slope to pole)
-//   Candles 50-59: breakout zone vs flag boundary
-function detectFlagPatternInFixedWindow(
-  window: HyperliquidCandle[],
-  isBullish: boolean,
-  timeframe: string,
-): DetectedPattern | null {
-  const thresholds = getThresholds(timeframe);
-  if (window.length < 60) return null;
-
-  const shortTf = SHORT_SCAN_TFS.has(timeframe);
-  /** 1m/3m/5m: still need a real pole + counter-slope flag; higher TFs use stricter ratios. */
-  const maxFlagToPoleRatio = shortTf ? 0.78 : 0.58;
-  const maxPoleRetraceRatio = shortTf ? 0.68 : 0.52;
-  const poleMinMult = shortTf ? 0.82 : 1;
-  const bullFlagMaxUpSlope = shortTf ? 0.32 : 0.22;
-  const bearFlagMinSlope = shortTf ? -0.38 : -0.22;
-
-  const poleCandles = window.slice(0, 25);
-  const flagCandles = window.slice(25, 50);
-  const recentCandles = window.slice(50);
-
-  const currentPrice = parseFloat(window[window.length - 1].c);
-
-  if (isBullish) {
-    // ── POLE: sharp upward move ──────────────────────────────────────────────
-    const poleHighPrices = poleCandles.map(c => parseFloat(c.h));
-    const poleLowPrices  = poleCandles.map(c => parseFloat(c.l));
-    const poleBottom     = Math.min(...poleLowPrices);
-    const poleTop        = Math.max(...poleHighPrices);
-    const poleHeight     = poleTop - poleBottom;
-    const poleHeightPct  = (poleHeight / poleBottom) * 100;
-
-    if (poleHeightPct < thresholds.minMovePercent * poleMinMult) return null;
-    // Pole must end ABOVE where it started (genuinely bullish impulse)
-    if (poleTop <= poleBottom) return null;
-
-    // ── FLAG: tight downward-sloping consolidation after the pole ────────────
-    const flagHighs = flagCandles.map(c => parseFloat(c.h));
-    const flagLows  = flagCandles.map(c => parseFloat(c.l));
-    const flagUpperBound = Math.max(...flagHighs);
-    const flagLowerBound = Math.min(...flagLows);
-    const flagRange = flagUpperBound - flagLowerBound;
-
-    if (flagRange / poleHeight > maxFlagToPoleRatio) return null;
-
-    const retraceFromTop = poleTop - flagLowerBound;
-    if (retraceFromTop / poleHeight > maxPoleRetraceRatio) return null;
-
-    // Flag must stay ABOVE the pole's base (not give back the whole move)
-    if (flagLowerBound < poleBottom) return null;
-
-    // Flag should slope downward (counter to the pole) — check using first vs last flag candles
-    const firstFlagClose = parseFloat(flagCandles[0].c);
-    const lastFlagClose  = parseFloat(flagCandles[flagCandles.length - 1].c);
-    // Allow neutral flags (flat) too, but reject upward-sloping flags
-    const flagSlopePct = ((lastFlagClose - firstFlagClose) / firstFlagClose) * 100;
-    if (flagSlopePct > bullFlagMaxUpSlope) return null;
-
-    // ── BREAKOUT: current price vs flag upper boundary ────────────────────────
-    let status: DetectedPattern["status"] = "forming";
-    const recentHigh = Math.max(...recentCandles.map(c => parseFloat(c.h)));
-    const breakoutPct = ((recentHigh - flagUpperBound) / flagUpperBound) * 100;
-    if (breakoutPct > thresholds.minBreakoutPercent) {
-      status = "breakout_confirmed";
-    } else if (currentPrice > flagUpperBound) {
-      status = "breakout_pending";
-    }
-
-    const entryPrice = status === "breakout_confirmed" ? currentPrice : flagUpperBound;
-    let takeProfit = flagUpperBound + poleHeight;
-    if (takeProfit <= entryPrice) takeProfit = entryPrice + poleHeight;
-
-    return {
-      name: "bull_flag",
-      displayName: "Bull Flag",
-      status,
-      entryPrice,
-      stopLoss: flagLowerBound - flagRange * 0.1,
-      takeProfit,
-      breakoutLevel: flagUpperBound,
-      currentPrice,
-      confidence: status === "breakout_confirmed" ? 80 : status === "breakout_pending" ? 65 : 44,
-      sketch: sketchFlagChannel(poleCandles, flagCandles, true, {
-        stopLoss: flagLowerBound - flagRange * 0.1,
-        takeProfit,
-        entry: entryPrice,
-      }),
-    };
-
-  } else {
-    // ── POLE: sharp downward move ─────────────────────────────────────────────
-    const poleHighPrices = poleCandles.map(c => parseFloat(c.h));
-    const poleLowPrices  = poleCandles.map(c => parseFloat(c.l));
-    const poleTop        = Math.max(...poleHighPrices);
-    const poleBottom     = Math.min(...poleLowPrices);
-    const poleHeight     = poleTop - poleBottom;
-    const poleHeightPct  = (poleHeight / poleTop) * 100;
-
-    if (poleHeightPct < thresholds.minMovePercent * poleMinMult) return null;
-    if (poleBottom >= poleTop) return null;
-
-    // ── FLAG: tight upward-sloping consolidation after the pole ──────────────
-    const flagHighs = flagCandles.map(c => parseFloat(c.h));
-    const flagLows  = flagCandles.map(c => parseFloat(c.l));
-    const flagUpperBound = Math.max(...flagHighs);
-    const flagLowerBound = Math.min(...flagLows);
-    const flagRange = flagUpperBound - flagLowerBound;
-
-    if (flagRange / poleHeight > maxFlagToPoleRatio) return null;
-
-    const retraceFromBottom = flagUpperBound - poleBottom;
-    if (retraceFromBottom / poleHeight > maxPoleRetraceRatio) return null;
-
-    // Flag must stay BELOW the pole's peak
-    if (flagUpperBound > poleTop) return null;
-
-    // Flag should slope upward (counter to the pole) — reject downward-sloping flags
-    const firstFlagClose = parseFloat(flagCandles[0].c);
-    const lastFlagClose  = parseFloat(flagCandles[flagCandles.length - 1].c);
-    const flagSlopePct = ((lastFlagClose - firstFlagClose) / firstFlagClose) * 100;
-    if (flagSlopePct < bearFlagMinSlope) return null;
-
-    // ── BREAKOUT: current price vs flag lower boundary ────────────────────────
-    let status: DetectedPattern["status"] = "forming";
-    const recentLow = Math.min(...recentCandles.map(c => parseFloat(c.l)));
-    const breakoutPct = ((flagLowerBound - recentLow) / flagLowerBound) * 100;
-    if (breakoutPct > thresholds.minBreakoutPercent) {
-      status = "breakout_confirmed";
-    } else if (currentPrice < flagLowerBound) {
-      status = "breakout_pending";
-    }
-
-    const entryPrice = status === "breakout_confirmed" ? currentPrice : flagLowerBound;
-    let takeProfit = flagLowerBound - poleHeight;
-    if (takeProfit >= entryPrice) takeProfit = entryPrice - poleHeight;
-
-    return {
-      name: "bear_flag",
-      displayName: "Bear Flag",
-      status,
-      entryPrice,
-      stopLoss: flagUpperBound + flagRange * 0.1,
-      takeProfit,
-      breakoutLevel: flagLowerBound,
-      currentPrice,
-      confidence: status === "breakout_confirmed" ? 80 : status === "breakout_pending" ? 65 : 44,
-      sketch: sketchFlagChannel(poleCandles, flagCandles, false, {
-        stopLoss: flagUpperBound + flagRange * 0.1,
-        takeProfit,
-        entry: entryPrice,
-      }),
-    };
-  }
-}
-
-/**
- * Try several alignments of the 60-bar template. A fixed slice(-60) often misses when the pole
- * ended a few bars earlier on 1m–5m charts.
- */
-/** Same as sliding-window triangle/wedge logic: keep a forming offset when a higher-scoring breakout exists. */
-function detectFlagPatterns(candles: HyperliquidCandle[], isBullish: boolean, timeframe: string): DetectedPattern[] {
-  const live = detectLiveFlagAtRightEdge(candles, isBullish, timeframe);
-  if (timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d") {
-    return live ? [live] : [];
-  }
-  if (candles.length < 60) return live ? [live] : [];
-  const maxOffset = Math.max(0, Math.min(candles.length - 60, 72));
-  let best: DetectedPattern | null = null;
-  let bestScore = -1;
-  let bestForming: DetectedPattern | null = null;
-  let bestFormingConf = -1;
-  for (let o = 0; o <= maxOffset; o += 2) {
-    const window = candles.slice(candles.length - 60 - o, candles.length - o);
-    const p = detectFlagPatternInFixedWindow(window, isBullish, timeframe);
-    if (!p) continue;
-    const sc = flagPatternScore(p);
-    if (sc > bestScore) {
-      bestScore = sc;
-      best = p;
-    }
-    if (p.status === "forming" && p.confidence > bestFormingConf) {
-      bestFormingConf = p.confidence;
-      bestForming = p;
-    }
-  }
-  if (live && live.status === "forming") {
-    const others = [bestForming, best].filter(
-      (p): p is DetectedPattern => !!p && !patternsLooselyEqual(p, live),
-    );
-    return [live, ...others].slice(0, 2);
-  }
-  if (!best) return live ? [live] : [];
-  if (best.status === "forming") return [best];
-  if (bestForming && !patternsLooselyEqual(best, bestForming)) {
-    return [bestForming, best];
-  }
-  return [best];
-}
-
-/** Right-edge flag: pole then the current consolidation (what traders see now). */
-function detectLiveFlagAtRightEdge(
-  candles: HyperliquidCandle[],
-  isBullish: boolean,
-  timeframe: string,
-): DetectedPattern | null {
-  const n = candles.length;
-  if (n < 36) return null;
-  const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
-  const maxFlag = htf ? 12 : 26;
-  const minFlag = htf ? 5 : 8;
-  const maxPole = htf ? 14 : 26;
-  const minPole = htf ? 8 : 10;
-  let best: DetectedPattern | null = null;
-  let bestScore = -1;
-  for (let flagLen = minFlag; flagLen <= maxFlag; flagLen += 2) {
-    for (let poleLen = minPole; poleLen <= maxPole; poleLen += 2) {
-      if (n < poleLen + flagLen) continue;
-      const pole = candles.slice(n - flagLen - poleLen, n - flagLen);
-      const flag = candles.slice(n - flagLen);
-      const p = evaluateLiveFlag(pole, flag, isBullish, timeframe);
-      if (!p) continue;
-      const sc = (p.status === "forming" ? 40 : 0) + p.confidence;
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = p;
-      }
-    }
-  }
-  return best;
-}
-
-function evaluateLiveFlag(
-  pole: HyperliquidCandle[],
-  flag: HyperliquidCandle[],
-  isBullish: boolean,
-  timeframe: string,
-): DetectedPattern | null {
-  if (pole.length < 8 || flag.length < 6) return null;
-  const thresholds = getThresholds(timeframe);
-  const currentPrice = parseFloat(flag[flag.length - 1]!.c);
-  const poleTop = Math.max(...pole.map((c) => parseFloat(c.h)));
-  const poleBottom = Math.min(...pole.map((c) => parseFloat(c.l)));
-  const poleHeight = poleTop - poleBottom;
-  if (poleHeight <= 0) return null;
-  const poleHeightPct = (poleHeight / (isBullish ? poleBottom : poleTop)) * 100;
-  const htf = timeframe === "1h" || timeframe === "2h" || timeframe === "4h" || timeframe === "1d";
-  const minPct = htf
-    ? timeframe === "1d"
-      ? 1.6
-      : timeframe === "4h"
-        ? 1.15
-        : 0.7
-    : thresholds.minMovePercent * 0.9;
-  if (poleHeightPct < minPct) return null;
-  const poleStartC = parseFloat(pole[0]!.c);
-  const poleEndC = parseFloat(pole[pole.length - 1]!.c);
-  if (isBullish && poleEndC <= poleStartC) return null;
-  if (!isBullish && poleEndC >= poleStartC) return null;
-  const flagHi = Math.max(...flag.map((c) => parseFloat(c.h)));
-  const flagLo = Math.min(...flag.map((c) => parseFloat(c.l)));
-  const flagRange = flagHi - flagLo;
-  if (flagRange / poleHeight > (htf ? 0.5 : 0.72)) return null;
-  if (isBullish) {
-    if (flagLo < poleBottom) return null;
-    if ((poleTop - flagLo) / poleHeight > (htf ? 0.48 : 0.62)) return null;
-  } else {
-    if (flagHi > poleTop) return null;
-    if ((flagHi - poleBottom) / poleHeight > (htf ? 0.48 : 0.62)) return null;
-    if (currentPrice > poleTop * 0.998) return null;
-  }
-  const inside = currentPrice <= flagHi * 1.0015 && currentPrice >= flagLo * 0.9985;
-  let status: DetectedPattern["status"] = "forming";
-  const prevC = parseFloat(flag[Math.max(0, flag.length - 2)]!.c);
-  if (isBullish && currentPrice > flagHi * 1.004 && prevC > flagHi * 1.004) status = "breakout_confirmed";
-  else if (!isBullish && currentPrice < flagLo * 0.996 && prevC < flagLo * 0.996) status = "breakout_confirmed";
-  else if (isBullish && currentPrice > flagHi) status = "breakout_pending";
-  else if (!isBullish && currentPrice < flagLo) status = "breakout_pending";
-  if (inside) status = "forming";
-  const entryPrice = isBullish ? flagHi : flagLo;
-  const stopLoss = isBullish ? flagLo - flagRange * 0.1 : flagHi + flagRange * 0.1;
-  const takeProfit = isBullish ? flagHi + poleHeight : flagLo - poleHeight;
-  return {
-    name: isBullish ? "bull_flag" : "bear_flag",
-    displayName: isBullish ? "Bull Flag" : "Bear Flag",
-    status,
-    entryPrice,
-    stopLoss,
-    takeProfit,
-    breakoutLevel: entryPrice,
-    currentPrice,
-    confidence: status === "forming" ? 54 : 70,
-    sketch: sketchFlagChannel(pole, flag, isBullish, { stopLoss, takeProfit, entry: entryPrice }),
-  };
 }
 
 // Detect Triangle patterns (Ascending, Descending, Symmetrical)
@@ -1055,13 +750,14 @@ export function collectPatternCandidates(
     for (const p of arr) add(p);
   };
   if (!options?.skipFlags) {
-    addAll(detectFlagPatterns(candles, true, timeframe));
-    addAll(detectFlagPatterns(candles, false, timeframe));
+    addAll(detectTextbookPatterns(candles, timeframe).filter((p) => p.name === "bull_flag" || p.name === "bear_flag"));
   }
   addAll(detectTrianglePattern(candles, true, timeframe));
   addAll(detectTrianglePattern(candles, false, timeframe));
-  addAll(detectDoublePattern(candles, true, timeframe));
-  addAll(detectDoublePattern(candles, false, timeframe));
+  if (supportsReversals(timeframe)) {
+    addAll(detectDoublePattern(candles, true, timeframe));
+    addAll(detectDoublePattern(candles, false, timeframe));
+  }
   addAll(detectWedgePattern(candles, timeframe));
   return candidates;
 }

@@ -2,51 +2,19 @@
  * Multi-pattern scan: runs geometry detectors (flags, triangles, doubles, wedges), Apex pole+flag,
  * strict volume flags, and H&S family.
  *
- * **Bull vs bear flags:** continuation flags are aligned with 21/200 SMMA trend (and neutral-MA
- * momentum) so a bearish chart cannot surface a bull flag just because geometry scored higher.
+ * Direction is determined by the pole, not the final few bars of a pullback.
+ * The universal scanner provides the 21/200 context separately.
  */
 import type { HyperliquidCandle } from "./hyperliquid";
 import {
-  calculateSMAFromCandles,
   collectPatternCandidates,
   getPatternStructuralBias,
   type DetectedPattern,
-  type SMAValues,
 } from "./sma-detection";
 import { runApexGeometricFlagScan, type ApexGeometricResult } from "./ApexDetectionEngine";
 import { detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 import { detectStrictFlagWithVolume } from "./pattern-strict-volume";
-import { detectTextbookPatterns, refineWithTextbook } from "./textbook-geometry";
-
-/**
- * Bull/bear flags are continuation patterns. If 21 SMMA is below 200, do not emit a bull flag; if above,
- * do not emit a bear flag. When MAs are neutral, use ~48-bar momentum so obvious downtrends are not
- * labeled as bull flags.
- */
-function flagAgreesWithTrendContext(
-  p: DetectedPattern,
-  sma: SMAValues | null,
-  candles: HyperliquidCandle[],
-): boolean {
-  if (p.name !== "bull_flag" && p.name !== "bear_flag" && p.name !== "bullish_pennant" && p.name !== "bearish_pennant") {
-    return true;
-  }
-  const bull = p.name === "bull_flag" || p.name === "bullish_pennant";
-  const bear = p.name === "bear_flag" || p.name === "bearish_pennant";
-  if (sma) {
-    if (sma.sma21 > sma.sma200 * 1.00015 && bear) return false;
-  }
-  const n = Math.min(candles.length, 8);
-  if (n >= 6) {
-    const slice = candles.slice(-n);
-    const first = parseFloat(slice[0]!.c);
-    const last = parseFloat(slice[slice.length - 1]!.c);
-    const netPct = ((last - first) / Math.max(first, 1e-12)) * 100;
-    if (bull && netPct < -0.15) return false;
-    if (bear && netPct > 0.08) return false;
-  }
-  return true;
-}
+import { detectTextbookPatterns, refineWithTextbook, supportsReversals } from "./textbook-geometry";
 
 function scoreCandidate(p: DetectedPattern, volumeOk: boolean): number {
   const structural = getPatternStructuralBias(p);
@@ -126,46 +94,25 @@ export function gatherMultiPatternCandidates(
   candles: HyperliquidCandle[],
   timeframe: string,
 ): { rows: MultiPatternGatherRow[]; apexResult: ApexGeometricResult } {
-  const sma = calculateSMAFromCandles(candles);
+  const fitted = detectTextbookPatterns(candles, timeframe);
   const apexResult = runApexGeometricFlagScan(candles, timeframe);
   const candMap = new Map<string, { p: DetectedPattern; volumeOk: boolean }>();
 
   const keep = (p: DetectedPattern | null | undefined, volumeOk: boolean) => {
     if (!p) return;
-    if (!flagAgreesWithTrendContext(p, sma, candles)) return;
-    const refined = refineWithTextbook(candles, p, timeframe);
-    const use = refined ?? p;
-    const isFlag =
-      p.name === "bull_flag" ||
-      p.name === "bear_flag" ||
-      p.name === "bullish_pennant" ||
-      p.name === "bearish_pennant";
-    const isWedgeOrTriangle =
-      p.name === "rising_wedge" ||
-      p.name === "falling_wedge" ||
-      p.name === "ascending_triangle" ||
-      p.name === "descending_triangle" ||
-      p.name === "symmetrical_triangle";
-    if ((isFlag || isWedgeOrTriangle) && !refined) return;
-    const reversal =
-      p.name === "head_and_shoulders" ||
-      p.name === "inverse_head_and_shoulders" ||
-      p.name === "double_top" ||
-      p.name === "double_bottom";
-    const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m";
-    if (!refined && reversal && scalp) return;
-    if (!use.sketch || use.sketch.lines.length < 2) return;
-    if (!flagAgreesWithTrendContext(use, sma, candles)) return;
-    upsertByScore(candMap, { p: use, volumeOk });
+    const refined = refineWithTextbook(candles, p, timeframe, fitted);
+    if (refined) upsertByScore(candMap, { p: refined, volumeOk });
   };
 
-  for (const p of detectTextbookPatterns(candles, timeframe)) keep(p, false);
+  for (const p of fitted) upsertByScore(candMap, { p, volumeOk: false });
   for (const p of collectPatternCandidates(candles, timeframe, { skipFlags: true })) keep(p, false);
 
   if (apexResult.pattern) keep(apexResult.pattern, !!apexResult.volumeOk);
 
-  keep(detectHeadAndShoulders(candles, timeframe), false);
-  keep(detectInverseHeadAndShoulders(candles, timeframe), false);
+  if (supportsReversals(timeframe)) {
+    keep(detectHeadAndShoulders(candles, timeframe), false);
+    keep(detectInverseHeadAndShoulders(candles, timeframe), false);
+  }
 
   const strictBull = detectStrictFlagWithVolume(candles, true);
   if (strictBull) keep(strictBull.pattern, strictBull.volumeOk);
@@ -176,28 +123,17 @@ export function gatherMultiPatternCandidates(
     [...candMap.values()].sort((a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk)),
   );
 
-  let apexForUi = apexResult;
-  if (
-    apexResult.pattern &&
-    (apexResult.pattern.name === "bull_flag" || apexResult.pattern.name === "bear_flag") &&
-    !flagAgreesWithTrendContext(apexResult.pattern, sma, candles)
-  ) {
-    apexForUi = {
-      ...apexResult,
-      pattern: null,
-      scanState: "no_pattern",
-      note: "Apex flag geometry disagreed with trend context (21/200 SMMA + recent momentum).",
-      volumeOk: undefined,
-      poleMovePct: undefined,
-      poleBodyRatio: undefined,
-      retraceRatio: undefined,
-    };
-  }
-
-  return { rows, apexResult: apexForUi };
+  if (!apexResult.pattern) return { rows, apexResult };
+  const match = rows.find(({ p }) => p.name === apexResult.pattern!.name);
+  return {
+    rows,
+    apexResult: match ? { ...apexResult, pattern: match.p } : {
+      pattern: null, scanState: "no_pattern", note: "No current pole and channel confirmed.",
+    },
+  };
 }
 
-type StickyEntry = { row: MultiPatternGatherRow; until: number };
+type StickyEntry = { row: MultiPatternGatherRow; until: number; candleTime?: number };
 
 const stickyPatterns = new Map<string, StickyEntry[]>();
 
@@ -215,8 +151,8 @@ function persistTtlMs(timeframe: string): number {
 
 function patternInvalidated(p: DetectedPattern, price: number): boolean {
   const bias = getPatternStructuralBias(p);
-  if (bias === "bullish") return price < p.stopLoss;
-  if (bias === "bearish") return price > p.stopLoss;
+  if (bias === "bullish") return price < p.stopLoss || price >= p.takeProfit;
+  if (bias === "bearish") return price > p.stopLoss || price <= p.takeProfit;
   return false;
 }
 
@@ -235,43 +171,32 @@ const STICKY_OPPOSITES: Record<string, string> = {
   descending_triangle: "ascending_triangle",
 };
 
-/** Keep a forming/triggered setup on the tape until stop invalidation or TTL — don't let the next scan wipe it. */
+/** Smooth intrabar fluctuations only. A new candle must pass the geometry
+ * checks again, and reading a cached row must never refresh its deadline. */
 export function persistPatternRows(
   coin: string,
   timeframe: string,
   price: number,
   rows: MultiPatternGatherRow[],
+  candleTime?: number,
 ): MultiPatternGatherRow[] {
   const key = `${coin}|${timeframe}`;
   const now = Date.now();
   const prev = (stickyPatterns.get(key) ?? []).filter(
-    (s) => s.until > now && !patternInvalidated(s.row.p, price),
+    (s) => s.candleTime === candleTime && s.until > now && !patternInvalidated(s.row.p, price),
   );
 
   const freshNames = new Set(rows.map((r) => r.p.name));
-  const stickyBull = prev.some((s) => s.row.p.name === "bull_flag" || s.row.p.name === "bullish_pennant");
-  const stickyBear = prev.some((s) => s.row.p.name === "bear_flag" || s.row.p.name === "bearish_pennant");
-
-  let next = rows.filter((r) => {
-    if (stickyBull && (r.p.name === "bear_flag" || r.p.name === "bearish_pennant")) return false;
-    if (stickyBear && (r.p.name === "bull_flag" || r.p.name === "bullish_pennant")) return false;
-    return true;
-  });
-
+  const until = now + persistTtlMs(timeframe);
+  const next: StickyEntry[] = rows.map((row) => ({ row, until, candleTime }));
   for (const s of prev) {
     if (freshNames.has(s.row.p.name)) continue;
     const opp = STICKY_OPPOSITES[s.row.p.name];
-    if (opp && next.some((r) => r.p.name === opp)) continue;
-    next.push(s.row);
+    if (opp && rows.some((r) => r.p.name === opp)) continue;
+    next.push(s);
   }
 
-  const ttl = persistTtlMs(timeframe);
-  stickyPatterns.set(
-    key,
-    next.map((row) => ({
-      row,
-      until: now + ttl,
-    })),
-  );
-  return next;
+  if (next.length) stickyPatterns.set(key, next);
+  else stickyPatterns.delete(key);
+  return next.map((s) => s.row);
 }

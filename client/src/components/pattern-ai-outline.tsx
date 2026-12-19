@@ -1,67 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { PatternSketch, PatternSketchPoint } from "@shared/pattern-sketch";
 import { cn } from "@/lib/utils";
 import {
   buildPatternOutlineFromCandles,
-  candleTimeSec,
-  snapSketchToCandleTimes,
+  sketchTimeCoordinate,
   type OutlineCandle,
 } from "@/lib/pattern-outline-from-candles";
 
-type Bias = "bullish" | "bearish" | "neutral";
-
-function strokeForBias(bias: Bias): string {
-  if (bias === "bullish") return "rgba(56, 189, 248, 0.92)";
-  if (bias === "bearish") return "rgba(96, 165, 250, 0.92)";
-  return "rgba(226, 232, 240, 0.88)";
-}
-
-function nearestTime(t: number, times: number[]): number {
-  if (times.length === 0) return t;
-  let best = times[0]!;
-  let bestD = Math.abs(t - best);
-  for (const x of times) {
-    const d = Math.abs(t - x);
-    if (d < bestD) {
-      best = x;
-      bestD = d;
-    }
-  }
-  return best;
-}
+const stroke = "rgba(34, 211, 238, 0.94)";
 
 function toPx(
   chart: IChartApi,
   series: ISeriesApi<"Candlestick">,
   pt: PatternSketchPoint,
-  candleTimes: number[],
+  candles: OutlineCandle[],
 ): { x: number; y: number } | null {
-  const t0 = candleTimeSec(pt.time);
-  let x = chart.timeScale().timeToCoordinate(t0 as Time);
-  if ((x == null || !Number.isFinite(x)) && candleTimes.length > 0) {
-    x = chart.timeScale().timeToCoordinate(nearestTime(t0, candleTimes) as Time);
-  }
+  const x = sketchTimeCoordinate(chart.timeScale(), pt.time, candles);
   const y = series.priceToCoordinate(pt.price);
   if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x, y };
-}
-
-function normalizeSketchTimes(sketch: PatternSketch): PatternSketch {
-  const pt = (p: PatternSketchPoint): PatternSketchPoint => ({ ...p, time: candleTimeSec(p.time) });
-  return {
-    ...sketch,
-    lines: sketch.lines.map((ln) => ({ ...ln, a: pt(ln.a), b: pt(ln.b) })),
-    fill: sketch.fill?.map(pt),
-    anchors: sketch.anchors?.map(pt),
-  };
 }
 
 export function PatternAiOutline({
   sketch: serverSketch,
   patternName,
   candles,
-  bias,
   chartRef,
   seriesRef,
   paneRef,
@@ -72,7 +36,6 @@ export function PatternAiOutline({
   sketch?: PatternSketch | null;
   patternName?: string;
   candles?: OutlineCandle[] | null;
-  bias: Bias;
   chartRef: RefObject<IChartApi | null>;
   seriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
   paneRef: RefObject<HTMLDivElement | null>;
@@ -90,16 +53,10 @@ export function PatternAiOutline({
     });
   }, []);
 
-  const sketch = useMemo(() => {
-    const list = candles ?? [];
-    let base =
-      serverSketch && serverSketch.lines.length >= 2 ? normalizeSketchTimes(serverSketch) : null;
-    if (!base && patternName && list.length >= 30) {
-      base = buildPatternOutlineFromCandles(list, patternName);
-    }
-    if (!base) return null;
-    return list.length >= 2 ? snapSketchToCandleTimes(base, list) : base;
-  }, [serverSketch, patternName, candles]);
+  const sketch = useMemo(
+    () => buildPatternOutlineFromCandles(candles ?? [], patternName ?? "", serverSketch),
+    [serverSketch, patternName, candles],
+  );
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -143,27 +100,29 @@ export function PatternAiOutline({
     const chart = chartRef.current;
     const series = seriesRef.current;
     if (!chart || !series || !sketch) return null;
-    const candleTimes = (candles ?? []).map((c) => candleTimeSec(c.t)).filter((t) => t > 0);
-    const stroke = strokeForBias(bias);
+    const list = candles ?? [];
     const nodes: ReactNode[] = [];
 
     sketch.lines.forEach((line, i) => {
-      const a = toPx(chart, series, line.a, candleTimes);
-      const b = toPx(chart, series, line.b, candleTimes);
+      // Other patterns keep their rails, but their projected trades must not
+      // put a second stop under the coil of the currently selected flag.
+      if (dimmed && line.role === "target") return;
+      const a = toPx(chart, series, line.a, list);
+      const b = toPx(chart, series, line.b, list);
       if (!a || !b) return;
       const role = line.role ?? "channel";
       const isTarget = role === "target";
-      const color = isTarget ? "rgba(56, 189, 248, 0.92)" : stroke;
       nodes.push(
         <line
           key={`ln-${i}`}
+          data-role={role}
           x1={a.x}
           y1={a.y}
           x2={b.x}
           y2={b.y}
-          stroke={color}
-          strokeWidth={isTarget ? 2 : 1.9}
-          strokeDasharray="7 5"
+          stroke={stroke}
+          strokeWidth={isTarget ? 1.9 : 1.65}
+          strokeDasharray="1 3.5"
           strokeLinecap="round"
         />,
       );
@@ -183,14 +142,14 @@ export function PatternAiOutline({
           <polygon
             key={`arr-${i}`}
             points={`${b.x},${b.y} ${bx + px * half},${by + py * half} ${bx - px * half},${by - py * half}`}
-            fill={color}
+            fill={stroke}
           />,
         );
       }
     });
 
     (sketch.anchors ?? []).forEach((pt, i) => {
-      const p = toPx(chart, series, pt, candleTimes);
+      const p = toPx(chart, series, pt, list);
       if (!p) return;
       nodes.push(
         <circle key={`anc-${i}`} cx={p.x} cy={p.y} r={2.4} fill="none" stroke={stroke} strokeWidth={0.9} />,
@@ -198,7 +157,7 @@ export function PatternAiOutline({
     });
 
     const w = chart.timeScale().width();
-    (sketch.levels ?? []).forEach((lvl, i) => {
+    (dimmed ? [] : sketch.levels ?? []).forEach((lvl, i) => {
       if (lvl.role === "entry") return;
       const y = series.priceToCoordinate(lvl.price);
       if (y == null || !Number.isFinite(y)) return;
@@ -206,13 +165,13 @@ export function PatternAiOutline({
       nodes.push(
         <line
           key={`lvl-${i}`}
-          x1={8}
+          data-role={lvl.role}
+          x1={0}
           y1={y}
-          x2={w - 8}
+          x2={w}
           y2={y}
           stroke={color}
-          strokeWidth={1.45}
-          strokeDasharray="7 5"
+          strokeWidth={1.25}
         />,
         <text
           key={`lvl-lbl-${i}`}
@@ -228,8 +187,9 @@ export function PatternAiOutline({
       );
     });
 
-    if (sketch.label) {
-      const first = sketch.lines[0] ? toPx(chart, series, sketch.lines[0].a, candleTimes) : null;
+    if (sketch.label && !dimmed) {
+      const edge = sketch.lines.find((ln) => ln.role === "channel") ?? sketch.lines[0];
+      const first = edge ? toPx(chart, series, edge.a, list) : null;
       if (first) {
         nodes.push(
           <text
@@ -248,7 +208,7 @@ export function PatternAiOutline({
     }
 
     return nodes.length > 0 ? nodes : null;
-  }, [sketch, bias, chartRef, seriesRef, candles, layoutTick, chartReadyTick, paint]);
+  }, [sketch, chartRef, seriesRef, candles, layoutTick, chartReadyTick, paint, dimmed]);
 
   if (!sketch) return null;
 
@@ -256,7 +216,7 @@ export function PatternAiOutline({
     <svg
       className={cn(
         "absolute inset-0 z-[35] overflow-visible pointer-events-none",
-        dimmed && "opacity-70",
+        dimmed && "opacity-50",
       )}
       width="100%"
       height="100%"

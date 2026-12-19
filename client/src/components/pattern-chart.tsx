@@ -7,6 +7,7 @@ import {
   LineSeries,
   HistogramSeries,
   LineStyle,
+  type AutoscaleInfo,
   type IChartApi,
   type ISeriesApi,
   type Time,
@@ -141,8 +142,8 @@ const BORDER = "#2a3249";
 const TEXT = "#b2b5be";
 const HANDLE_PX = 6;
 const DEFAULT_VISIBLE_BARS = 120;
-/** Empty space to the right of the last candle (keep small to avoid SMMA lines drawing into a void). */
-const CHART_FUTURE_BAR_PADDING = 2;
+/** Room for the projected trigger + eight-bar move, without extending either SMA. */
+const CHART_FUTURE_BAR_PADDING = 14;
 const CHART_HISTORY_LIMITS: Record<string, number> = {
   "1m": 2500,
   "3m": 3000,
@@ -259,7 +260,7 @@ function applySmmaToChart(
 function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number | null) {
   const visibleBars = Math.max(
     20,
-    Math.min(barCount, preferredBars ?? DEFAULT_VISIBLE_BARS),
+    Math.min(barCount + CHART_FUTURE_BAR_PADDING, preferredBars ?? DEFAULT_VISIBLE_BARS + CHART_FUTURE_BAR_PADDING),
   );
   const rightEdge = barCount - 1 + CHART_FUTURE_BAR_PADDING;
   return {
@@ -570,7 +571,11 @@ function PatternChartComponent({
   const usdtBlocked = Boolean(usdtNoPair);
   const usdtWarning =
     usdtFeed?.reason === "fetch_error" ? USDT_FEED_DOWN_WARNING : USDT_NO_PAIR_WARNING;
-  const displayCandles = usdtStrategyLive ? usdtCandles! : (candles ?? []);
+  const sourceCandles = usdtStrategyLive ? usdtCandles : candles;
+  const displayCandles = useMemo(
+    () => repairCandleSeries(normalizeCandlesByTime(sourceCandles ?? []), interval),
+    [sourceCandles, interval],
+  );
 
   // Live Hyperliquid `candle` WebSocket — only when USDT chart is not the strategy feed.
   useEffect(() => {
@@ -1100,8 +1105,7 @@ function PatternChartComponent({
     if (!volumeSeriesRef.current || !volumeSmaSeriesRef.current) return;
     if (!hideIndicators && (!rsiSeriesRef.current || !stochKSeriesRef.current || !stochDSeriesRef.current)) return;
 
-    const sorted = repairCandleSeries(normalizeCandlesByTime(displayCandles), interval);
-    if (sorted.length === 0) return;
+    const sorted = displayCandles;
     const closes = sorted.map((c) => parsePrice(c.c));
     const times = sorted.map((c) => (c.t / 1000) as Time);
     const vols = sorted.map((c) => parsePrice(c.v));
@@ -1412,11 +1416,33 @@ function PatternChartComponent({
     });
   }, [coin, positions, openOrders]);
 
+  // A previous selection may still be in state for a render after a TF change.
+  // Draw and scale only the current Binance scan, including developing and broken patterns.
+  const outlineSignals = useMemo(
+    () => patternScanEnabled && usdtStrategyLive && lastRenderedDataKey === `${coin}:${interval}:usdt`
+      ? tfPatternSignals.filter((s) => (s.sketch?.lines.length ?? 0) >= 2)
+      : [],
+    [patternScanEnabled, usdtStrategyLive, lastRenderedDataKey, coin, interval, tfPatternSignals],
+  );
+
+  useEffect(() => {
+    const scale = mainChartRef.current?.timeScale();
+    const range = scale?.getVisibleLogicalRange();
+    if (!scale || !range || !outlineSignals.length) return;
+    // Make room for long 1m/5m poles on first load. Respect a trader's zoom/pan.
+    const right = prevCandlesLenRef.current - 1 + CHART_FUTURE_BAR_PADDING;
+    if (Math.abs(range.to - right) > 1 || Math.abs(range.from - (right - DEFAULT_VISIBLE_BARS - CHART_FUTURE_BAR_PADDING)) > 1) return;
+    const earliest = Math.min(...outlineSignals.flatMap((s) => s.sketch!.lines.map((ln) => ln.a.time)));
+    const left = scale.timeToIndex(earliest as Time);
+    if (left != null && left - 6 < range.from) scale.setVisibleLogicalRange({ from: left - 6, to: range.to });
+  }, [outlineSignals, chartVersion]);
+
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
     const position = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
     const { tpPrice, slPrice } = selectTpSlOrders(coin, position, openOrders);
+    const selectedSketch = outlineSignals.find((s) => s.id === activeSignal?.id)?.sketch;
     const extras = [
       position?.entryPrice,
       position?.liquidationPrice,
@@ -1424,11 +1450,10 @@ function PatternChartComponent({
       slPrice,
       nativeTpslOverride.tp,
       nativeTpslOverride.sl,
-      ...(activeSignal?.sketch?.levels ?? []).map((l) => l.price),
-      ...tfPatternSignals.flatMap((s) => (s.sketch?.levels ?? []).map((l) => l.price)),
+      ...(selectedSketch?.levels ?? []).map((l) => l.price),
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
     series.applyOptions({
-      autoscaleInfoProvider: (original) => {
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
         const res = original();
         if (!res?.priceRange || extras.length === 0) return res;
         let min = res.priceRange.minValue;
@@ -1444,15 +1469,7 @@ function PatternChartComponent({
         };
       },
     });
-  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion, activeSignal, tfPatternSignals]);
-
-  const outlineSignals = useMemo(() => {
-    const withSketch = tfPatternSignals.filter((s) => (s.sketch?.lines?.length ?? 0) >= 2);
-    if (activeSignal?.sketch && !withSketch.some((s) => s.id === activeSignal.id)) {
-      return [...withSketch, activeSignal];
-    }
-    return withSketch.length > 0 ? withSketch : activeSignal ? [activeSignal] : [];
-  }, [tfPatternSignals, activeSignal]);
+  }, [coin, positions, openOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {
     setNativeTpslOverride((o) => ({ ...o, [kind]: price }));
@@ -1525,7 +1542,6 @@ function PatternChartComponent({
                     sketch={s.sketch}
                     patternName={s.patternName}
                     candles={displayCandles}
-                    bias={s.bias}
                     chartRef={mainChartRef}
                     seriesRef={candleSeriesRef}
                     paneRef={mainContainerRef}
@@ -1604,7 +1620,6 @@ function PatternChartComponent({
                 sketch={s.sketch}
                 patternName={s.patternName}
                 candles={displayCandles}
-                bias={s.bias}
                 chartRef={mainChartRef}
                 seriesRef={candleSeriesRef}
                 paneRef={mainContainerRef}

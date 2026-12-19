@@ -394,7 +394,7 @@ export async function analyzeEducationalUniversal(
 
   // Opposing-direction pattern pairs are deduped inside (per coin × timeframe — every TF in MTF scans).
   const gathered = gatherMultiPatternCandidates(candles, timeframe);
-  const rows = persistPatternRows(coin, timeframe, currentSMA.price, gathered.rows);
+  const rows = persistPatternRows(coin, timeframe, currentSMA.price, gathered.rows, candles.at(-1)!.t);
   const apexResult = gathered.apexResult;
 
   if (rows.length === 0) {
