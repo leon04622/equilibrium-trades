@@ -500,6 +500,7 @@ function evaluateLiveFlag(
   } else {
     if (flagHi > poleTop) return null;
     if ((flagHi - poleBottom) / poleHeight > (htf ? 0.48 : 0.62)) return null;
+    if (currentPrice > poleTop * 0.998) return null;
   }
   const inside = currentPrice <= flagHi * 1.0015 && currentPrice >= flagLo * 0.9985;
   let status: DetectedPattern["status"] = inside ? "forming" : "breakout_pending";

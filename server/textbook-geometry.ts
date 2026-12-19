@@ -218,6 +218,8 @@ function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
     if (l1.price < poleLow.price * 0.997) continue;
     if ((h1.price - poleLow.price) / poleH > 0.5) continue;
     if (h1.price < h0.price * 0.985) continue;
+    if (px(candles[n - 1]!, "c") > poleHigh.price * 0.998) continue;
+    if (h1.price > poleHigh.price * 0.998) continue;
     chosen = { poleHigh, poleLow, h0, h1, l0, l1, poleH };
     break;
   }

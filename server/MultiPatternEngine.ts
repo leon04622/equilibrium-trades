@@ -27,23 +27,41 @@ function flagAgreesWithTrendContext(
   sma: SMAValues | null,
   candles: HyperliquidCandle[],
 ): boolean {
-  if (p.name !== "bull_flag" && p.name !== "bear_flag") return true;
-  if (!sma) return true;
+  if (p.name !== "bull_flag" && p.name !== "bear_flag" && p.name !== "bullish_pennant" && p.name !== "bearish_pennant") {
+    return true;
+  }
+  const slice = candles.slice(-48);
+  if (slice.length >= 16) {
+    const mid = Math.floor(slice.length / 2);
+    const hi = (from: number, to: number) =>
+      Math.max(...slice.slice(from, to).map((c) => parseFloat(c.h)));
+    const lo = (from: number, to: number) =>
+      Math.min(...slice.slice(from, to).map((c) => parseFloat(c.l)));
+    const firstHi = hi(0, mid);
+    const lastHi = hi(mid, slice.length);
+    const firstLo = lo(0, mid);
+    const lastLo = lo(mid, slice.length);
+    const rising = lastHi > firstHi * 1.0008 && lastLo > firstLo * 1.0008;
+    const falling = lastHi < firstHi * 0.9992 && lastLo < firstLo * 0.9992;
+    if ((p.name === "bear_flag" || p.name === "bearish_pennant") && rising) return false;
+    if ((p.name === "bull_flag" || p.name === "bullish_pennant") && falling) return false;
+  }
 
-  const rel = (sma.sma21 - sma.sma200) / Math.max(Math.abs(sma.sma200), 1e-12);
-  const neutralMa = Math.abs(rel) < 0.0035;
-
-  if (!neutralMa) {
-    if (p.name === "bull_flag") return rel > 0;
-    if (p.name === "bear_flag") return rel < 0;
+  if (sma) {
+    const rel = (sma.sma21 - sma.sma200) / Math.max(Math.abs(sma.sma200), 1e-12);
+    const neutralMa = Math.abs(rel) < 0.0035;
+    if (!neutralMa) {
+      if (p.name === "bull_flag" || p.name === "bullish_pennant") return rel > 0;
+      if (p.name === "bear_flag" || p.name === "bearish_pennant") return rel < 0;
+    }
   }
 
   const closes = candles.slice(-48).map((c) => parseFloat(c.c));
   if (closes.length < 20) return true;
-  const netPct = ((closes[closes.length - 1] - closes[0]) / Math.max(closes[0], 1e-12)) * 100;
-  const momEps = 0.15;
-  if (p.name === "bull_flag" && netPct < -momEps) return false;
-  if (p.name === "bear_flag" && netPct > momEps) return false;
+  const netPct = ((closes[closes.length - 1]! - closes[0]!) / Math.max(closes[0]!, 1e-12)) * 100;
+  const momEps = 0.2;
+  if ((p.name === "bull_flag" || p.name === "bullish_pennant") && netPct < -momEps) return false;
+  if ((p.name === "bear_flag" || p.name === "bearish_pennant") && netPct > momEps) return false;
   return true;
 }
 
@@ -130,6 +148,7 @@ export function gatherMultiPatternCandidates(
 
   const keep = (p: DetectedPattern | null | undefined, volumeOk: boolean) => {
     if (!p) return;
+    if (!flagAgreesWithTrendContext(p, sma, candles)) return;
     const refined = refineWithTextbook(candles, p, timeframe);
     const use = refined ?? p;
     const reversal =
@@ -140,6 +159,7 @@ export function gatherMultiPatternCandidates(
     const scalp = timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m";
     if (!refined && reversal && scalp) return;
     if (!use.sketch || use.sketch.lines.length < 2) return;
+    if (!flagAgreesWithTrendContext(use, sma, candles)) return;
     upsertByScore(candMap, { p: use, volumeOk });
   };
 
