@@ -12,15 +12,9 @@ import {
 type Bias = "bullish" | "bearish" | "neutral";
 
 function strokeForBias(bias: Bias): string {
-  if (bias === "bullish") return "rgba(125, 211, 252, 0.72)";
-  if (bias === "bearish") return "rgba(147, 197, 253, 0.72)";
-  return "rgba(203, 213, 225, 0.62)";
-}
-
-function fillForBias(bias: Bias): string {
-  if (bias === "bullish") return "rgba(56, 189, 248, 0.04)";
-  if (bias === "bearish") return "rgba(59, 130, 246, 0.04)";
-  return "rgba(148, 163, 184, 0.03)";
+  if (bias === "bullish") return "rgba(56, 189, 248, 0.92)";
+  if (bias === "bearish") return "rgba(96, 165, 250, 0.92)";
+  return "rgba(226, 232, 240, 0.88)";
 }
 
 function nearestTime(t: number, times: number[]): number {
@@ -151,22 +145,7 @@ export function PatternAiOutline({
     if (!chart || !series || !sketch) return null;
     const candleTimes = (candles ?? []).map((c) => candleTimeSec(c.t)).filter((t) => t > 0);
     const stroke = strokeForBias(bias);
-    const fill = fillForBias(bias);
     const nodes: ReactNode[] = [];
-
-    if (sketch.fill && sketch.fill.length >= 3) {
-      const pxs = sketch.fill.map((p) => toPx(chart, series, p, candleTimes)).filter(Boolean) as { x: number; y: number }[];
-      if (pxs.length >= 3) {
-        nodes.push(
-          <polygon
-            key="fill"
-            points={pxs.map((p) => `${p.x},${p.y}`).join(" ")}
-            fill={fill}
-            stroke="none"
-          />,
-        );
-      }
-    }
 
     sketch.lines.forEach((line, i) => {
       const a = toPx(chart, series, line.a, candleTimes);
@@ -174,7 +153,7 @@ export function PatternAiOutline({
       if (!a || !b) return;
       const role = line.role ?? "channel";
       const isTarget = role === "target";
-      const color = isTarget ? "rgba(125, 211, 252, 0.7)" : stroke;
+      const color = isTarget ? "rgba(56, 189, 248, 0.92)" : stroke;
       nodes.push(
         <line
           key={`ln-${i}`}
@@ -183,8 +162,8 @@ export function PatternAiOutline({
           x2={b.x}
           y2={b.y}
           stroke={color}
-          strokeWidth={isTarget ? 1.45 : 1.4}
-          strokeDasharray="5 4"
+          strokeWidth={isTarget ? 2 : 1.9}
+          strokeDasharray="7 5"
           strokeLinecap="round"
         />,
       );
@@ -223,7 +202,7 @@ export function PatternAiOutline({
       if (lvl.role === "entry") return;
       const y = series.priceToCoordinate(lvl.price);
       if (y == null || !Number.isFinite(y)) return;
-      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.7)" : "rgba(248, 113, 113, 0.7)";
+      const color = lvl.role === "tp" ? "rgba(52, 211, 153, 0.88)" : "rgba(248, 113, 113, 0.88)";
       nodes.push(
         <line
           key={`lvl-${i}`}
@@ -232,8 +211,8 @@ export function PatternAiOutline({
           x2={w - 8}
           y2={y}
           stroke={color}
-          strokeWidth={1.15}
-          strokeDasharray="6 5"
+          strokeWidth={1.45}
+          strokeDasharray="7 5"
         />,
         <text
           key={`lvl-lbl-${i}`}
@@ -260,7 +239,7 @@ export function PatternAiOutline({
             fill={stroke}
             fontSize={10}
             fontFamily="ui-sans-serif, system-ui"
-            opacity={0.75}
+            opacity={0.95}
           >
             {sketch.label}
           </text>,
@@ -277,7 +256,7 @@ export function PatternAiOutline({
     <svg
       className={cn(
         "absolute inset-0 z-[35] overflow-visible pointer-events-none",
-        dimmed && "opacity-45",
+        dimmed && "opacity-70",
       )}
       width="100%"
       height="100%"

@@ -140,7 +140,13 @@ export function gatherMultiPatternCandidates(
       p.name === "bear_flag" ||
       p.name === "bullish_pennant" ||
       p.name === "bearish_pennant";
-    if (isFlag && !refined) return;
+    const isWedgeOrTriangle =
+      p.name === "rising_wedge" ||
+      p.name === "falling_wedge" ||
+      p.name === "ascending_triangle" ||
+      p.name === "descending_triangle" ||
+      p.name === "symmetrical_triangle";
+    if ((isFlag || isWedgeOrTriangle) && !refined) return;
     const reversal =
       p.name === "head_and_shoulders" ||
       p.name === "inverse_head_and_shoulders" ||

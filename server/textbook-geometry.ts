@@ -340,11 +340,11 @@ function fitTriangle(
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[lows.length - 2]!;
   const l1 = lows[lows.length - 1]!;
-  if (h1.idx - h0.idx < 4 || l1.idx - l0.idx < 4) return null;
+  if (h1.idx - h0.idx < 6 || l1.idx - l0.idx < 6) return null;
   const start = Math.min(h0.idx, l0.idx);
   const end = Math.max(h1.idx, l1.idx);
-  if (end - start < 8) return null;
-  if (end < candles.length - 24) return null;
+  if (end - start < 12) return null;
+  if (end < candles.length - 16) return null;
   const highFlat = Math.abs(h1.price - h0.price) / h0.price < 0.0048;
   const lowFlat = Math.abs(l1.price - l0.price) / l0.price < 0.0048;
   const highDrop = (h0.price - h1.price) / h0.price;
@@ -387,8 +387,6 @@ function fitTriangle(
     takeProfit: tp,
     sketch: {
       lines: [upper, lower, measuredMove(from, height, up, barSec(candles))],
-      fill: [upper.a, upper.b, lower.b, lower.a],
-      anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label:
         kind === "ascending"
           ? "Ascending triangle"
@@ -510,6 +508,7 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
   if (Math.abs(p1.price - p2.price) / mid > 0.003) return null;
   if (p2.idx - p1.idx < 12) return null;
   if (p1.idx < 24) return null;
+  if (p2.idx < candles.length - 16) return null;
   if (isTop && p2.price > p1.price * 1.0018) return null;
   if (!isTop && p2.price < p1.price * 0.9982) return null;
 
@@ -563,21 +562,33 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
 }
 
 function fitWedge(candles: HyperliquidCandle[], pivots: Pivot[], rising: boolean): Fit | null {
-  const highs = pivots.filter((p) => p.kind === "H").slice(-3);
-  const lows = pivots.filter((p) => p.kind === "L").slice(-3);
+  const n = candles.length;
+  const highs = pivots.filter((p) => p.kind === "H").slice(-4);
+  const lows = pivots.filter((p) => p.kind === "L").slice(-4);
   if (highs.length < 2 || lows.length < 2) return null;
   const h0 = highs[highs.length - 2]!;
   const h1 = highs[highs.length - 1]!;
   const l0 = lows[lows.length - 2]!;
   const l1 = lows[lows.length - 1]!;
-  if (Math.max(h1.idx, l1.idx) < candles.length - 22) return null;
-  const highUp = h1.price > h0.price * 1.0012;
-  const highDn = h1.price < h0.price * 0.9988;
-  const lowUp = l1.price > l0.price * 1.0012;
-  const lowDn = l1.price < l0.price * 0.9988;
-  if (rising && !(highUp && lowUp && l1.price - l0.price > h1.price - h0.price)) return null;
-  if (!rising && !(highDn && lowDn && h0.price - h1.price > l0.price - l1.price)) return null;
-  const extra = 4;
+  if (h1.idx - h0.idx < 8 || l1.idx - l0.idx < 8) return null;
+  const start = Math.min(h0.idx, l0.idx);
+  const end = Math.max(h1.idx, l1.idx);
+  if (end - start < 14 || end - start > 56) return null;
+  if (end < n - 10) return null;
+  const startH = h0.price - l0.price;
+  const endH = h1.price - l1.price;
+  if (startH <= 0 || endH <= 0) return null;
+  if (endH / startH > 0.86) return null;
+  const slopeH = (h1.price - h0.price) / Math.max(h1.idx - h0.idx, 1);
+  const slopeL = (l1.price - l0.price) / Math.max(l1.idx - l0.idx, 1);
+  if (rising) {
+    if (slopeH <= 0 || slopeL <= 0) return null;
+    if (slopeL <= slopeH) return null;
+  } else {
+    if (slopeH >= 0 || slopeL >= 0) return null;
+    if (-slopeH <= -slopeL) return null;
+  }
+  const extra = 3;
   const upper = line(candles, h0.idx, h0.price, h1.idx, h1.price, extra, "channel");
   const lower = line(candles, l0.idx, l0.price, l1.idx, l1.price, extra, "channel");
   if (lower.b.price >= upper.b.price) return null;
@@ -587,14 +598,12 @@ function fitWedge(candles: HyperliquidCandle[], pivots: Pivot[], rising: boolean
   const tp = rising ? entry - height : entry + height;
   const from = rising ? lower.b : upper.b;
   return {
-    confidence: 55,
+    confidence: 58,
     entry,
     stopLoss: sl,
     takeProfit: tp,
     sketch: {
       lines: [upper, lower, measuredMove(from, height, !rising, barSec(candles))],
-      fill: [upper.a, upper.b, lower.b, lower.a],
-      anchors: [pt(candles, h0.idx, h0.price), pt(candles, h1.idx, h1.price), pt(candles, l0.idx, l0.price), pt(candles, l1.idx, l1.price)],
       label: rising ? "Rising wedge" : "Falling wedge",
       levels: levelsOf(entry, sl, tp),
     },
