@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { formatPatternPrice } from "@shared/pattern-sketch";
 
 export interface PatternSignal {
   id: string;
@@ -27,7 +28,7 @@ export interface PatternSignal {
   patternName: string;
   patternStatus: "forming" | "developed" | "breakout_watch";
   sma21: number;
-  sma200: number;
+  sma200: number | null;
   currentPrice: number;
   smaRelationship: string;
   educationalNote: string;
@@ -57,12 +58,6 @@ export type PatternScanSummaryMeta = {
 const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSignal }) {
   const isBullish = signal.bias === "bullish";
   const isBearish = signal.bias === "bearish";
-
-  const formatPrice = (price: number) => {
-    if (price >= 1000) return price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (price >= 1) return price.toFixed(2);
-    return price.toFixed(6);
-  };
 
   const timeSince = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -144,18 +139,19 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
         <div className="grid grid-cols-3 gap-2 md:gap-3 pt-1 border-t">
           <div>
             <p className="text-[10px] md:text-xs text-muted-foreground">USDT SMA 21</p>
-            <p className="font-mono text-xs md:text-sm">${formatPrice(signal.sma21)}</p>
+            <p className="font-mono text-xs md:text-sm">${formatPatternPrice(signal.sma21)}</p>
           </div>
           <div>
             <p className="text-[10px] md:text-xs text-muted-foreground">USDT SMA 200</p>
-            <p className="font-mono text-xs md:text-sm">${formatPrice(signal.sma200)}</p>
+            <p className="font-mono text-xs md:text-sm">{signal.sma200 == null ? "N/A" : `$${formatPatternPrice(signal.sma200)}`}</p>
           </div>
           <div>
             <p className="text-[10px] md:text-xs text-muted-foreground">Price</p>
-            <p className="font-mono text-xs md:text-sm font-medium">${formatPrice(signal.currentPrice)}</p>
+            <p className="font-mono text-xs md:text-sm font-medium">${formatPatternPrice(signal.currentPrice)}</p>
           </div>
         </div>
 
+        {signal.marketBiasLabel && <p className="text-xs text-muted-foreground">{signal.marketBiasLabel}</p>}
         <p className="text-xs text-muted-foreground">{signal.educationalNote}</p>
         {signal.whatToWatch && <p className="text-xs">{signal.whatToWatch}</p>}
       </CardContent>

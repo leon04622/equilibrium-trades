@@ -29,7 +29,7 @@ import {
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
-import { formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import { comparePatternPriority, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
@@ -55,7 +55,7 @@ interface EducationalPatternSignal {
   patternName: string;
   patternStatus: "forming" | "developed" | "breakout_watch";
   sma21: number;
-  sma200: number;
+  sma200: number | null;
   currentPrice: number;
   smaRelationship: string;
   educationalNote: string;
@@ -269,13 +269,6 @@ function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number 
   };
 }
 
-/** Traders act on forming first; developed is already late. */
-function rankPatternStatus(status: EducationalPatternSignal["patternStatus"]): number {
-  if (status === "forming") return 3;
-  if (status === "breakout_watch") return 2;
-  return 1;
-}
-
 function getPatternStatusPresentation(status: EducationalPatternSignal["patternStatus"]): {
   label: string;
   className: string;
@@ -307,40 +300,7 @@ function listSignalsForChart(
       (signal) =>
         sameMarketCoin(signal.coin, coin) && signal.timeframe === intervalKey,
     )
-    .sort((a, b) => {
-      const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
-      if (statusDiff !== 0) return statusDiff;
-      return a.patternName.localeCompare(b.patternName);
-    });
-}
-
-function classicPatternRank(name: string): number {
-  const n = name.toLowerCase();
-  if (n.includes("apex")) return 0;
-  if (n.includes("flag") || n.includes("pennant")) return 6;
-  if (n.includes("triangle")) return 5;
-  if (n.includes("wedge")) return 4;
-  if (n.includes("head") || n.includes("double")) return 2;
-  return 1;
-}
-
-function selectBestSignal(
-  signals: EducationalPatternSignal[] | undefined,
-  coin: string,
-  interval: string,
-): EducationalPatternSignal | null {
-  const matches = listSignalsForChart(signals, coin, interval);
-  if (matches.length === 0) return null;
-
-  return [...matches].sort((a, b) => {
-    const trendDiff = Number(!!a.counterTrend) - Number(!!b.counterTrend);
-    if (trendDiff !== 0) return trendDiff;
-    const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
-    if (statusDiff !== 0) return statusDiff;
-    const classicDiff = classicPatternRank(b.patternName) - classicPatternRank(a.patternName);
-    if (classicDiff !== 0) return classicDiff;
-    return a.patternName.localeCompare(b.patternName);
-  })[0] ?? null;
+    .sort(comparePatternPriority);
 }
 
 function PatternChartComponent({
@@ -410,7 +370,7 @@ function PatternChartComponent({
   const [lastK, setLastK] = useState<number | null>(null);
   const [lastD, setLastD] = useState<number | null>(null);
   const [smaStatus, setSmaStatus] = useState<{ sma21: number; sma200: number; isBullish: boolean } | null>(null);
-  const [activeSignal, setActiveSignal] = useState<EducationalPatternSignal | null>(null);
+  const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
   const [lastRenderedDataKey, setLastRenderedDataKey] = useState<string>("");
   const [noDataRetryCounts, setNoDataRetryCounts] = useState<Record<string, number>>({});
 
@@ -460,7 +420,7 @@ function PatternChartComponent({
     setLastK(null);
     setLastD(null);
     setSmaStatus(null);
-    setActiveSignal(null);
+    setSelectedSignalId(null);
   }, [coin, interval]);
 
   const historyLimit = CHART_HISTORY_LIMITS[interval] ?? 3000;
@@ -714,16 +674,8 @@ function PatternChartComponent({
     [signals, coin, interval],
   );
 
-  // Same coin+TF list as Signals. Keep a selected card; default to the primary Developed/Forming match.
-  useEffect(() => {
-    const preferred = selectBestSignal(signals, coin, interval);
-    setActiveSignal((prev) => {
-      if (prev && tfPatternSignals.some((s) => s.id === prev.id)) {
-        return tfPatternSignals.find((s) => s.id === prev.id) ?? preferred ?? null;
-      }
-      return preferred ?? null;
-    });
-  }, [signals, coin, interval, tfPatternSignals]);
+  // Only an explicit selection should override the trend-first default after a refresh.
+  const activeSignal = tfPatternSignals.find((s) => s.id === selectedSignalId) ?? tfPatternSignals[0] ?? null;
 
   useEffect(() => {
     const chart = mainChartRef.current;
@@ -741,7 +693,7 @@ function PatternChartComponent({
 
   const activeSignalStatus = activeSignal ? getPatternStatusPresentation(activeSignal.patternStatus) : null;
   const liveSmmaReason = smaStatus && usdtStrategyLive
-    ? patternTrendContext(smaStatus.sma21, smaStatus.sma200, displayCandles.at(-1)).label
+    ? patternTrendContext(smaStatus.sma21, smaStatus.sma200, displayCandles).label
     : activeSignal?.maFilterReason;
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
@@ -1745,9 +1697,10 @@ function PatternChartComponent({
                           ? "border-primary/60 bg-primary/20 text-[#e8ecf1]"
                           : "border-[#2a3249] bg-[#151a2c] text-[#8c9ab5] hover:text-[#e8ecf1]",
                       )}
-                      onClick={() => setActiveSignal(s)}
+                      onClick={() => setSelectedSignalId(s.id)}
+                      aria-pressed={selected}
                     >
-                      {s.patternName.replace(/\s*\(Counter-Trend\)\s*$/, "")} · {st.label}
+                      {s.patternName} · {st.label}
                     </button>
                   );
                 })}

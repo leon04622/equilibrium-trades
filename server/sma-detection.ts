@@ -14,8 +14,8 @@
 
 import pLimit from "p-limit";
 import { HyperliquidCandle } from "./hyperliquid";
-import { getBinanceUsdtCandles } from "./binance-usdt-candles";
-import type { PatternSketch } from "@shared/pattern-sketch";
+import { getBinancePriceTick, getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-candles";
+import { formatPatternPrice, type PatternSketch } from "@shared/pattern-sketch";
 import { sketchDouble, sketchTriangle, sketchWedge, withTradeLevels } from "./pattern-sketch";
 import { detectTextbookPatterns, supportsReversals } from "./textbook-geometry";
 
@@ -159,7 +159,7 @@ function scanPatternWindows(
 }
 
 /** Last-bar simple SMA (TradingView SMA, Crypto Lifer LIFER_5ma). */
-function calculateSimpleSMA(prices: number[], period: number): number | null {
+export function calculateSimpleSMA(prices: number[], period: number): number | null {
   if (prices.length < period) return null;
   let sum = 0;
   for (let i = prices.length - period; i < prices.length; i++) sum += prices[i]!;
@@ -740,8 +740,11 @@ export function getPatternStructuralBias(p: DetectedPattern): "bullish" | "beari
 export function collectPatternCandidates(
   candles: HyperliquidCandle[],
   timeframe: string,
-  options?: { skipFlags?: boolean },
+  options?: { skipFlags?: boolean; priceTick?: number },
 ): DetectedPattern[] {
+  // Only the multi-pattern engine requests raw secondary candidates for
+  // scoring. Direct callers must not get wick-confirmed or unrefined levels.
+  if (!options?.skipFlags) return detectTextbookPatterns(candles, timeframe, Date.now(), options?.priceTick);
   const candidates: DetectedPattern[] = [];
   const add = (p: DetectedPattern | null) => {
     if (!p) return;
@@ -751,9 +754,6 @@ export function collectPatternCandidates(
   const addAll = (arr: DetectedPattern[]) => {
     for (const p of arr) add(p);
   };
-  if (!options?.skipFlags) {
-    addAll(detectTextbookPatterns(candles, timeframe).filter((p) => p.name === "bull_flag" || p.name === "bear_flag"));
-  }
   addAll(detectTrianglePattern(candles, true, timeframe));
   addAll(detectTrianglePattern(candles, false, timeframe));
   if (supportsReversals(timeframe)) {
@@ -792,7 +792,8 @@ export async function analyzeCoinForSignals(
     };
     
     const interval = intervalMap[timeframe] || "1m";
-    const candles = await getBinanceUsdtCandles(coin, interval, 400);
+    const feed = await getBinanceUsdtCandleFeed(coin, interval, 400);
+    const candles = feed.candles;
     
     if (candles.length < 210) return null;
     
@@ -803,9 +804,12 @@ export async function analyzeCoinForSignals(
     const previousSMA = calculateStrategySMA(previousCandles, previousCandles, interval);
     const crossover = detectCrossover(currentSMA, previousSMA);
 
-    const patterns = collectPatternCandidates(candles, timeframe);
+    const patterns = collectPatternCandidates(candles, timeframe, { priceTick: await getBinancePriceTick(feed) });
     sortPatternCandidatesByActionability(patterns);
+    const trend = currentSMA.sma21 > currentSMA.sma200 ? "bullish"
+      : currentSMA.sma21 < currentSMA.sma200 ? "bearish" : null;
     const bestPattern =
+      patterns.find((p) => getPatternStructuralBias(p) === trend) ??
       patterns.find((p) => getPatternStructuralBias(p) !== "neutral") ?? null;
 
     if (bestPattern) {
@@ -819,10 +823,10 @@ export async function analyzeCoinForSignals(
 
       if (bestPattern.status === "breakout_confirmed") {
         status = "breakout";
-        description = `${bestPattern.displayName} BREAKOUT on ${timeframe}! Entry $${bestPattern.entryPrice.toFixed(2)}, SL $${bestPattern.stopLoss.toFixed(2)}, TP $${bestPattern.takeProfit.toFixed(2)}. R:R ${rrRatio}:1`;
+        description = `${bestPattern.displayName} closed through ${formatPatternPrice(bestPattern.entryPrice)} on ${timeframe}. Don't chase. SL ${formatPatternPrice(bestPattern.stopLoss)}, TP ${formatPatternPrice(bestPattern.takeProfit)}. Reward:risk ${rrRatio}:1.`;
       } else {
         status = "forming";
-        description = `${bestPattern.displayName} FORMING on ${timeframe}. Breakout level: $${bestPattern.breakoutLevel.toFixed(2)}. WAIT for confirmation! Potential R:R ${rrRatio}:1`;
+        description = `${bestPattern.displayName} forming on ${timeframe}. Wait for a close through ${formatPatternPrice(bestPattern.breakoutLevel)}. SL ${formatPatternPrice(bestPattern.stopLoss)}, TP ${formatPatternPrice(bestPattern.takeProfit)}. Reward:risk ${rrRatio}:1.`;
       }
 
       return {
@@ -841,7 +845,7 @@ export async function analyzeCoinForSignals(
         detectedAt: new Date(),
         description,
         patternType: bestPattern.status === "breakout_confirmed"
-          ? `${bestPattern.displayName} - ENTRY NOW`
+          ? `${bestPattern.displayName} - CLOSE CONFIRMED`
           : `${bestPattern.displayName} - WAIT`,
       };
     }

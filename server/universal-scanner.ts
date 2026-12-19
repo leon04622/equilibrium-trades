@@ -1,6 +1,6 @@
 /**
  * Universal pattern engine (Equilibrium): MTF candles, full pattern library + Apex + H&S,
- * **unfiltered geometry** (SMMA is advisory on each signal, not a veto). See `MultiPatternEngine.ts`.
+ * Geometry is independent of history availability; the Binance 21/200 SMA ranks it.
  */
 import pLimit from "p-limit";
 import { getSpotAtIndexDisplayMap, type HyperliquidCandle } from "./hyperliquid";
@@ -20,16 +20,17 @@ import {
   patternScanCandleLimitForInterval,
 } from "./scanner-controller";
 import {
+  calculateSimpleSMA,
   calculateStrategySMA,
   detectCrossover,
   getPatternStructuralBias,
   type DetectedPattern,
 } from "./sma-detection";
-import { getBinanceUsdtCandleFeed, getBinanceUsdtCandles } from "./binance-usdt-candles";
+import { getBinancePriceTick, getBinanceUsdtCandleFeed, type UsdtCandleFeed } from "./binance-usdt-candles";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
-import { gatherMultiPatternCandidates, persistPatternRows } from "./MultiPatternEngine";
+import { gatherMultiPatternCandidates, patternStructureKey, persistPatternRows } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
-import { formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import { comparePatternPriority, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 export { detectStrictFlagWithVolume } from "./pattern-strict-volume";
@@ -98,7 +99,7 @@ export interface EducationalPatternSignal {
   patternName: string;
   patternStatus: "forming" | "developed" | "breakout_watch";
   sma21: number;
-  sma200: number;
+  sma200: number | null;
   currentPrice: number;
   smaRelationship: string;
   educationalNote: string;
@@ -106,7 +107,7 @@ export interface EducationalPatternSignal {
   detectedAt: Date;
   tradeable: boolean;
   maFilterReason: string;
-  /** Pattern structure opposes SMMA + swing-defined market bias */
+  /** Pattern structure opposes the 21/200 SMA direction. */
   counterTrend?: boolean;
   /** Strict flag: volume softer in flag vs pole */
   volumeConfirmed?: boolean;
@@ -124,10 +125,10 @@ export function inferMarketBias(
   candles: HyperliquidCandle[],
   usdtCandles?: HyperliquidCandle[],
   interval?: string,
-): { bias: MarketBias; label: string } {
+): { bias: MarketBias; label: string; tight: boolean } {
   const sma = calculateStrategySMA(candles, usdtCandles, interval);
   if (!sma) {
-    return { bias: "neutral_choppy", label: "USDT 21/200 unavailable (need Binance USDT history)." };
+    return { bias: "neutral_choppy", tight: false, label: "Binance USDT: fewer than 200 bars. Geometry only; trend unconfirmed." };
   }
   const { highs, lows } = findPivotHighsLows(candles, 3);
   const hh = highs.slice(-4);
@@ -151,8 +152,8 @@ export function inferMarketBias(
           : "Swing lows mixed.",
     );
   }
-  const context = patternTrendContext(sma.sma21, sma.sma200, usdtCandles?.at(-1));
-  return { bias: context.bias, label: [context.label, ...parts].join(" ") };
+  const context = patternTrendContext(sma.sma21, sma.sma200, usdtCandles);
+  return { bias: context.bias, tight: context.tight, label: [context.label, ...parts].join(" ") };
 }
 
 function buildDynamicEducation(
@@ -168,32 +169,31 @@ function buildDynamicEducation(
   const level = `${up ? "above" : "below"} the ${boundary} at ${formatPatternPrice(pattern.entryPrice)}`;
   const stop = `SL ${formatPatternPrice(pattern.stopLoss)}`;
   const target = `TP ${formatPatternPrice(pattern.takeProfit)}`;
-  const explanation = flag
-    ? `After the pole, price coils in the channel. ${target} projects one pole height from the break. ${stop} sits ${up ? "below the pool where the pump began" : "above the pool where the drop began"}.`
-    : `${target} is the measured move from the ${boundary}. ${stop} marks invalidation.`;
-  const educationalNote = (counterTrend ? "This setup opposes the 21/200 trend. " : "") + explanation;
+  const anchor = flag ? (up ? "below the pool where the pump began" : "above the pool where the drop began")
+    : pattern.name.includes("shoulders") ? (up ? "below the inverted head" : "above the head")
+    : pattern.name.includes("double") ? (up ? "below both troughs" : "above both peaks")
+    : pattern.name.includes("wedge") ? (up ? "below the wedge low" : "above the wedge high")
+    : up ? "below the last support touch" : "above the last resistance touch";
+  const risk = Math.abs(pattern.entryPrice - pattern.stopLoss);
+  const reward = Math.abs(pattern.takeProfit - pattern.entryPrice);
+  const educationalNote = (counterTrend ? "Against the 21/200 trend. " : "") +
+    `Use a stop: ${stop} sits one tick ${anchor}. ${target} projects one ${flag ? "pole" : "pattern"} height from the break. ` +
+    `Reward:risk ${(reward / risk).toFixed(2)}:1 before costs.`;
   const whatToWatch = patternStatus === "developed"
     ? `A ${tf} candle closed ${level}. The break has happened; don't chase it.`
     : `${patternStatus === "forming" ? "Mark the trigger and invalidation." : "The trigger is being tested."} Entry requires a ${tf} close ${level}. Don't chase a wick.`;
   return { educationalNote, whatToWatch };
 }
 
-function stableLevelKey(value: number): string {
-  if (!Number.isFinite(value)) return "na";
-  if (Math.abs(value) >= 1000) return value.toFixed(2);
-  if (Math.abs(value) >= 1) return value.toFixed(4);
-  return value.toFixed(6);
-}
-
 function buildEducationalSignalFromCandidate(
   coin: string,
   timeframe: string,
-  currentSMA: NonNullable<ReturnType<typeof calculateStrategySMA>>,
+  currentSMA: { price: number; sma21: number; sma200: number | null },
   row: { p: DetectedPattern; volumeOk: boolean },
   marketBias: MarketBias,
   marketBiasLabel: string,
   apexResult: ApexGeometricResult,
-  idSalt: number,
+  tight: boolean,
 ): EducationalPatternSignal {
   const best = row;
   const structural = getPatternStructuralBias(best.p);
@@ -225,31 +225,12 @@ function buildEducationalSignalFromCandidate(
   const maFilterReason = marketBiasLabel;
 
   const smaRelationship = `${marketBiasLabel} Pattern: ${best.p.displayName}.`;
-  const sameApex = !!(apexResult.pattern && best.p.name === apexResult.pattern.name);
-
-  let apexTier: EducationalPatternSignal["apexTier"] = apexResult.pattern ? "standard" : "no_pattern_apex";
-  if (sameApex && apexResult.pattern) {
-    const poleStrong = (apexResult.poleMovePct ?? 0) >= (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" ? 0.35 : 0.9);
-    if (poleStrong && tradeable) {
-      apexTier = "high_probability_trend_aligned";
-    }
-  }
-
-  const apexPrefix =
-    apexTier === "high_probability_trend_aligned"
-      ? "Confirmed flag aligned with the 21/200 trend. "
-      : "";
-
-  const stableId = [
-    coin,
-    timeframe,
-    best.p.name,
-    patternStatus,
-    stableLevelKey(best.p.breakoutLevel),
-  ].join(":");
+  const alignedCoil = tight && structural === marketBias && /flag|wedge|triangle/.test(best.p.name);
+  const apexTier = alignedCoil && tradeable ? "high_probability_trend_aligned"
+    : apexResult.pattern ? "standard" : "no_pattern_apex";
 
   return {
-    id: stableId,
+    id: `${coin}:${timeframe}:${patternStructureKey(best.p)}`,
     coin,
     timeframe,
     bias,
@@ -258,8 +239,8 @@ function buildEducationalSignalFromCandidate(
     sma21: s21,
     sma200: s200,
     currentPrice: price,
-    smaRelationship: apexPrefix + smaRelationship,
-    educationalNote,
+    smaRelationship,
+    educationalNote: alignedCoil ? `Tight 21/200 with a trend-aligned coil. ${educationalNote}` : educationalNote,
     whatToWatch,
     detectedAt: new Date(),
     tradeable,
@@ -277,21 +258,21 @@ function buildEducationalSignalFromCandidate(
 /**
  * Last-`limit` Binance USDT candles per interval (Crypto Lifer 21/200 source).
  */
-export async function fetchMtfCandleBundle(
+async function fetchMtfFeeds(
   coin: string,
   limit: number | ((interval: string) => number),
   intervals: readonly string[] = UNIVERSAL_SCAN_TIMEFRAMES,
   opts?: { throttleSequential?: boolean },
-): Promise<Record<string, HyperliquidCandle[]>> {
+): Promise<Record<string, UsdtCandleFeed>> {
   const ivs = intervals.length > 0 ? intervals : [...UNIVERSAL_SCAN_TIMEFRAMES];
   const resolveLimit = (interval: string) =>
     typeof limit === "function" ? limit(interval) : Math.min(limit, 1500);
 
   if (opts?.throttleSequential) {
-    const out: Record<string, HyperliquidCandle[]> = {};
+    const out: Record<string, UsdtCandleFeed> = {};
     for (const interval of ivs) {
       const lim = resolveLimit(interval);
-      out[interval] = await getBinanceUsdtCandles(coin, interval, lim);
+      out[interval] = await getBinanceUsdtCandleFeed(coin, interval, lim);
     }
     return out;
   }
@@ -300,36 +281,42 @@ export async function fetchMtfCandleBundle(
     ivs.map((interval) =>
       candleFetchLimit(async () => {
         const lim = resolveLimit(interval);
-        const candles = await getBinanceUsdtCandles(coin, interval, lim);
-        return [interval, candles] as const;
+        const feed = await getBinanceUsdtCandleFeed(coin, interval, lim);
+        return [interval, feed] as const;
       }),
     ),
   );
   return Object.fromEntries(entries);
 }
 
+export async function fetchMtfCandleBundle(...args: Parameters<typeof fetchMtfFeeds>): Promise<Record<string, HyperliquidCandle[]>> {
+  const feeds = await fetchMtfFeeds(...args);
+  return Object.fromEntries(Object.entries(feeds).map(([tf, feed]) => [tf, feed.candles]));
+}
+
 export async function analyzeEducationalUniversal(
   coin: string,
   timeframe: string,
   candles: HyperliquidCandle[],
+  priceTick?: number,
 ): Promise<EducationalPatternSignal[]> {
-  // Must match `scanOneCoinMtf` gate. Shorter TFs only fetch up to 320 bars
-  // (`patternScanCandleLimitForInterval`); requiring 400 here zeroed all fast-TF signals.
   if (candles.length < PATTERN_SCAN_MIN_BARS) return [];
   const currentSMA = calculateStrategySMA(candles, candles, timeframe);
-  if (!currentSMA) return [];
-
-  const { bias: marketBias, label: marketBiasLabel } = inferMarketBias(candles, candles, timeframe);
-  const prev = candles.slice(0, -5);
-  const prevSma = calculateStrategySMA(prev, prev, timeframe);
-  const crossover = detectCrossover(currentSMA, prevSma);
-
-  // Opposing-direction pattern pairs are deduped inside (per coin × timeframe — every TF in MTF scans).
-  const gathered = gatherMultiPatternCandidates(candles, timeframe);
-  const rows = persistPatternRows(coin, timeframe, currentSMA.price, gathered.rows, candles.at(-1)!.t);
+  const context = currentSMA ?? {
+    price: Number(candles.at(-1)!.c),
+    sma21: calculateSimpleSMA(candles.slice(-21).map((c) => Number(c.c)), 21),
+    sma200: null,
+  };
+  if (context.sma21 == null || !Number.isFinite(context.price)) return [];
+  const { bias: marketBias, label: marketBiasLabel, tight } = inferMarketBias(candles, candles, timeframe);
+  const gathered = gatherMultiPatternCandidates(candles, timeframe, priceTick);
+  const rows = persistPatternRows(coin, timeframe, context.price, gathered.rows, candles.at(-1)!.t);
   const apexResult = gathered.apexResult;
 
   if (rows.length === 0) {
+    if (!currentSMA) return [];
+    const prev = candles.slice(0, -5);
+    const crossover = detectCrossover(currentSMA, calculateStrategySMA(prev, prev, timeframe));
     if (!crossover) return [];
     const crossBias = crossover === "bullish_crossover" ? "bullish" : "bearish";
     const price = currentSMA.price;
@@ -358,18 +345,21 @@ export async function analyzeEducationalUniversal(
     ];
   }
 
-  return rows.map((row, i) =>
-    buildEducationalSignalFromCandidate(
+  const snapshot = { ...context, sma21: context.sma21 };
+  const detectedAt = new Date();
+  return rows.map((row) => ({
+    ...buildEducationalSignalFromCandidate(
       coin,
       timeframe,
-      currentSMA,
+      snapshot,
       row,
       marketBias,
       marketBiasLabel,
       apexResult,
-      i,
+      tight,
     ),
-  );
+    detectedAt,
+  })).sort(comparePatternPriority);
 }
 
 type CoinScanDiagnostics = {
@@ -394,28 +384,27 @@ async function scanOneCoinMtf(
   const slowIvs = intervals.filter((iv) => !isFastTrackTimeframe(iv));
   const [fastBundle, slowBundle] = await Promise.all([
     fastIvs.length > 0
-      ? fetchMtfCandleBundle(coin, patternScanCandleLimitForInterval, fastIvs, {
+      ? fetchMtfFeeds(coin, patternScanCandleLimitForInterval, fastIvs, {
           throttleSequential: false,
         })
-      : Promise.resolve({} as Record<string, HyperliquidCandle[]>),
+      : Promise.resolve({} as Record<string, UsdtCandleFeed>),
     slowIvs.length > 0
-      ? fetchMtfCandleBundle(coin, patternScanCandleLimitForInterval, slowIvs, {
+      ? fetchMtfFeeds(coin, patternScanCandleLimitForInterval, slowIvs, {
           throttleSequential: false,
         })
-      : Promise.resolve({} as Record<string, HyperliquidCandle[]>),
+      : Promise.resolve({} as Record<string, UsdtCandleFeed>),
   ]);
-  const bundle: Record<string, HyperliquidCandle[]> = { ...slowBundle, ...fastBundle };
-  const m1 = bundle["1m"] || [];
+  const bundle = { ...slowBundle, ...fastBundle };
+  const m1 = bundle["1m"]?.candles ?? [];
   const lastTs = m1.length > 0 ? m1[m1.length - 1]!.t : undefined;
   const diag: CoinScanDiagnostics = { coin, len1m: m1.length, candle1mLastTs: lastTs };
 
   const tfLimit = pLimit(9);
-  const tasks = orderedTf.map(
-    (tf) => () =>
-      bundle[tf] && bundle[tf]!.length >= PATTERN_SCAN_MIN_BARS
-        ? analyzeEducationalUniversal(coin, tf, bundle[tf]!)
-        : Promise.resolve([] as EducationalPatternSignal[]),
-  );
+  const tasks = orderedTf.map((tf) => async () => {
+    const feed = bundle[tf];
+    if (!feed?.available || feed.candles.length < PATTERN_SCAN_MIN_BARS) return [];
+    return analyzeEducationalUniversal(coin, tf, feed.candles, await getBinancePriceTick(feed));
+  });
   const results = await Promise.all(tasks.map((fn) => tfLimit(fn)));
   const signals = results.flat();
   return { signals, diag };

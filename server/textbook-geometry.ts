@@ -2,27 +2,31 @@
 import type { HyperliquidCandle } from "./hyperliquid";
 import type { PatternSketch, PatternSketchLine, PatternSketchPoint } from "@shared/pattern-sketch";
 import type { DetectedPattern, PatternName } from "./sma-detection";
-import { candleUnixSec, flagGeometry, medianRange, sketchConvergence, type ChannelKind } from "./pattern-sketch";
+import { findPivotHighsLows } from "./pattern-shoulders";
+import {
+  candleUnixSec, flagGeometry, MAX_CHANNEL_BARS, medianRange, observedPriceTick,
+  sketchConvergence, structuralStop, type ChannelKind,
+} from "./pattern-sketch";
 
 export type Pivot = { idx: number; price: number; kind: "H" | "L" };
 type Fit = { sketch: PatternSketch; entry: number; stopLoss: number; takeProfit: number; confidence: number };
 
 // Look back far enough to include the pool *before* the whole consolidation.
 // Limits are in candles, minimum impulse in percent of the origin price.
-const WINDOWS: Record<string, { lookback: number; pole: number; coil: number; minPct: number }> = {
-  "1m":  { lookback: 320, pole: 90, coil: 260, minPct: 0.18 },
-  "3m":  { lookback: 320, pole: 64, coil: 300, minPct: 0.20 },
-  "5m":  { lookback: 320, pole: 56, coil: 250, minPct: 0.22 },
-  "15m": { lookback: 200, pole: 48, coil: 120, minPct: 0.22 },
-  "30m": { lookback: 180, pole: 40, coil: 96,  minPct: 0.30 },
-  "1h":  { lookback: 140, pole: 32, coil: 72,  minPct: 0.70 },
-  "2h":  { lookback: 120, pole: 28, coil: 60,  minPct: 0.70 },
-  "4h":  { lookback: 110, pole: 24, coil: 52,  minPct: 1.15 },
-  "1d":  { lookback: 80,  pole: 18, coil: 38,  minPct: 1.60 },
+const WINDOWS: Record<string, { lookback: number; pole: number; coil: number; minCoil: number; minPct: number }> = {
+  "1m":  { lookback: 400, pole: 96, coil: 280, minCoil: 12, minPct: 0.12 },
+  "3m":  { lookback: 400, pole: 80, coil: 300, minCoil: 12, minPct: 0.14 },
+  "5m":  { lookback: 400, pole: 72, coil: 280, minCoil: 12, minPct: 0.18 },
+  "15m": { lookback: 320, pole: 64, coil: 200, minCoil: 10, minPct: 0.20 },
+  "30m": { lookback: 280, pole: 56, coil: 160, minCoil: 10, minPct: 0.24 },
+  "1h":  { lookback: 240, pole: 48, coil: 130, minCoil: 7,  minPct: 0.24 },
+  "2h":  { lookback: 220, pole: 44, coil: 120, minCoil: 7,  minPct: 0.28 },
+  "4h":  { lookback: 200, pole: 40, coil: 100, minCoil: 6,  minPct: 0.32 },
+  "1d":  { lookback: 180, pole: 36, coil: 80,  minCoil: 6,  minPct: 0.40 },
 };
 
 export function supportsReversals(tf: string): boolean {
-  return ["30m", "1h", "2h", "4h", "1d"].includes(tf);
+  return Boolean(WINDOWS[tf]);
 }
 
 function point(candles: HyperliquidCandle[], idx: number, price: number): PatternSketchPoint {
@@ -59,7 +63,10 @@ export function buildZigZag(candles: HyperliquidCandle[]): Pivot[] {
 /** Mirror bear prices so both directions use the same chronological impulse
  * checks. An arbitrary window high minus low can include a dump before a rally
  * or swallow half the coil. Only compare heights of valid pool → peak legs. */
-function fitFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fit | null {
+function fitFlag(
+  candles: HyperliquidCandle[], bullish: boolean, tf: string, tick: number, live: boolean,
+  inner = false,
+): (Fit & { poleEnd: number })[] {
   const limits = WINDOWS[tf]!;
   const sign = bullish ? 1 : -1;
   const high = candles.map((c) => sign * Number(bullish ? c.h : c.l));
@@ -67,12 +74,12 @@ function fitFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fi
   const close = candles.map((c) => sign * Number(c.c));
   const n = candles.length;
   const typical = medianRange(candles);
-  let best: Fit | null = null;
-  let bestHeight = 0;
-  for (let end = Math.max(2, n - 1 - limits.coil); end <= n - 13; end++) {
+  const minHeight = Math.max(typical * 3, Math.abs(Number(candles.at(-1)!.c)) * limits.minPct / 100);
+  const found: (Fit & { poleEnd: number; height: number })[] = [];
+  for (let end = Math.max(2, n - 1 - limits.coil); end <= n - 1 - limits.minCoil; end++) {
     const peak = high[end]!;
     if (peak <= high[end - 1]! || peak < high[end + 1]! || peak < high[end + 2]!) continue;
-    const floor = Math.min(...low.slice(end + 1));
+    const floor = Math.min(...low.slice(end + 1, live ? -1 : undefined));
     const ceiling = Math.max(...high.slice(end + 1, -2));
     let minLow = low[end]!;
     let minClose = close[end]!;
@@ -88,7 +95,7 @@ function fitFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fi
       minLow = origin;
       if (start > 0 && low[start - 1]! < origin) continue;
       const height = peak - origin;
-      if (height <= bestHeight || height < Math.max(typical * 4, Math.abs(origin) * limits.minPct / 100)) continue;
+      if (height < minHeight) continue;
       if (peak - floor > height * 0.65 || ceiling - floor > height * 0.7 || ceiling - peak > height * 0.23) continue;
       if (drawdown > height * 0.32 || close[end]! - close[start]! < Math.max(height * 0.48, travelled * 0.35)) continue;
       // A preliminary spike that returns to the pool before the pump is not
@@ -100,13 +107,28 @@ function fitFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fi
       const third = Math.ceil((end - start) / 3);
       if (Math.max(...high.slice(start, start + third + 1)) - origin < height * 0.18) continue;
       if (peak - Math.max(...high.slice(start, end - third + 1)) < height * 0.12) continue;
-      const geometry = flagGeometry(candles.slice(start, end + 1), candles.slice(end + 1), bullish);
+      if (inner) {
+        // A nested flag needs a new impulse out of a distinct base, not the
+        // next oscillation in the larger coil at the same resistance.
+        if (start < 5 || end - start < 3 || n - end - 1 > n * 0.6) continue;
+        const baseHigh = Math.max(...high.slice(start - 5, start));
+        if (peak - baseHigh < height * 0.15) continue;
+      }
+      const geometry = flagGeometry(candles.slice(start, end + 1), candles.slice(end + 1), bullish, {
+        tick, live, minCoil: limits.minCoil,
+      });
       if (!geometry) continue;
-      bestHeight = height;
-      best = { ...geometry, confidence: 70 };
+      found.push({ ...geometry, confidence: inner ? 64 : 70, poleEnd: end, height });
     }
   }
-  return best;
+  found.sort((a, b) => b.height - a.height);
+  const unique: (Fit & { poleEnd: number })[] = [];
+  for (const row of found) {
+    if (unique.some((u) => Math.abs(u.poleEnd - row.poleEnd) < limits.minCoil)) continue;
+    unique.push(row);
+    if (unique.length >= 2) break;
+  }
+  return unique;
 }
 
 /** A measured move is projected from the actual trigger, never the last
@@ -148,15 +170,16 @@ function fitChannel(
   pivots: Pivot[],
   kind: ChannelKind,
   closed: HyperliquidCandle,
+  tick: number,
 ): Fit | null {
   const end = candles.length - 1;
-  const recent = pivots.filter((p) => p.idx >= end - 56);
-  const right = recent.filter((p) => p.idx >= end - 14).reverse();
+  const recent = pivots.filter((p) => p.idx >= end - MAX_CHANNEL_BARS);
+  const right = recent.filter((p) => p.idx >= end - 36).reverse();
   const typical = medianRange(candles);
   let newlyFormed: Fit | null = null;
   for (let i = 0; i < recent.length - 3; i++) {
     const first = recent[i]!;
-    if (end - first.idx < 14) break;
+    if (end - first.idx < 10) break;
     for (const second of recent.slice(i + 1, i + 5)) {
       if (first.kind === second.kind) continue;
       const h0 = first.kind === "H" ? first : second;
@@ -182,8 +205,12 @@ function fitChannel(
             else if (close <= boundaryAt(upper!, time)) up = Number(candles[end]!.c) >= lower!.b.price;
           }
           const entry = up ? upper!.b.price : lower!.b.price;
-          const sl = up ? Math.min(lower!.a.price, lower!.b.price) * 0.998
-                        : Math.max(upper!.a.price, upper!.b.price) * 1.002;
+          // Triangles invalidate at the latest opposite touch. For wedges,
+          // include any higher high / lower low since that touch.
+          const wick = kind === "rising" ? Math.max(...candles.slice(h1.idx).map((c) => Number(c.h)))
+            : kind === "falling" ? Math.min(...candles.slice(l1.idx).map((c) => Number(c.l)))
+            : up ? l1.price : h1.price;
+          const sl = structuralStop(wick, up, tick);
           const fit = measuredFit(candles, sketch, entry, sl, entry + (up ? height : -height), 66);
           if (!fit) continue;
           if (!freshTouch) return fit;
@@ -208,14 +235,14 @@ function hasApproach(candles: HyperliquidCandle[], first: Pivot, extreme: Pivot,
     && sign * first.price - prior[0]! >= height * 0.25;
 }
 
-function fitHs(candles: HyperliquidCandle[], pivots: Pivot[], inverse: boolean): Fit | null {
+function fitHs(candles: HyperliquidCandle[], pivots: Pivot[], inverse: boolean, tick: number): Fit | null {
   const sign = inverse ? -1 : 1;
   const end = candles.length - 1;
   const typical = medianRange(candles);
   for (let i = pivots.length - 5; i >= 0; i--) {
     const seq = pivots.slice(i, i + 5);
     const [a, b, head, d, e] = seq;
-    if (end - e.idx > 10) break;
+    if (end - e.idx > 18) break;
     if (a.kind !== (inverse ? "L" : "H") || e.idx === end) continue;
     if (seq.some((p, j) => j > 0 && p.idx - seq[j - 1]!.idx < 3)) continue;
     const left = head.idx - a.idx;
@@ -237,12 +264,12 @@ function fitHs(candles: HyperliquidCandle[], pivots: Pivot[], inverse: boolean):
     const lines: PatternSketchLine[] = anchors.slice(1).map((p, j) => ({ a: anchors[j]!, b: p, role: "channel" }));
     lines.push({ a: anchors[1]!, b: point(candles, end, entry), role: "neck" });
     return measuredFit(candles, { lines, anchors, label: inverse ? "Inverse H&S" : "Head and shoulders" },
-      entry, head.price * (1 + sign * 0.003), entry - sign * height, 62);
+      entry, structuralStop(head.price, inverse, tick), entry - sign * height, 62);
   }
   return null;
 }
 
-function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean): Fit | null {
+function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean, tick: number): Fit | null {
   const sign = isTop ? 1 : -1;
   const end = candles.length - 1;
   const typical = medianRange(candles);
@@ -250,7 +277,7 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
     const a = pivots[i]!;
     const mid = pivots[i + 1]!;
     const b = pivots[i + 2]!;
-    if (end - b.idx > 10) break;
+    if (end - b.idx > 18) break;
     if (a.kind !== (isTop ? "H" : "L") || b.idx === end) continue;
     if (b.idx - a.idx < 12 || b.idx - a.idx > 56 || Math.min(mid.idx - a.idx, b.idx - mid.idx) < 4) continue;
     const height = sign * ((a.price + b.price) / 2 - mid.price);
@@ -265,7 +292,7 @@ function fitDouble(candles: HyperliquidCandle[], pivots: Pivot[], isTop: boolean
       { a: anchors[1]!, b: anchors[2]!, role: "channel" },
       { a: anchors[1]!, b: point(candles, end, mid.price), role: "neck" },
     ];
-    const sl = isTop ? Math.max(a.price, b.price) * 1.002 : Math.min(a.price, b.price) * 0.998;
+    const sl = structuralStop(isTop ? Math.max(a.price, b.price) : Math.min(a.price, b.price), !isTop, tick);
     return measuredFit(candles, { lines, anchors, label: isTop ? "Double top" : "Double bottom" },
       mid.price, sl, mid.price - sign * height, 58);
   }
@@ -317,27 +344,30 @@ function breakoutStatus(
   return sign * (Number(latest.c) - fit.entry) > 0 ? "breakout_pending" : "forming";
 }
 
-/** Fit once per name, including for secondary detectors and all lifecycle stages. */
+/** All detectors use the same current edge, clock and market price increment. */
 export function detectTextbookPatterns(
   candles: HyperliquidCandle[],
   timeframe: string,
   nowMs = Date.now(),
+  priceTick?: number,
 ): DetectedPattern[] {
   const limits = WINDOWS[timeframe];
-  if (!limits || candles.length < 14) return [];
+  if (!limits || candles.length < limits.minCoil + 3) return [];
   const slice = candles.slice(-limits.lookback);
+  const tick = priceTick != null && priceTick > 0 && Number.isFinite(priceTick) ? priceTick : observedPriceTick(slice);
   const pivots = buildZigZag(slice);
   const latest = slice.at(-1)!;
   const currentPrice = Number(latest.c);
   const intervalSec = parseInt(timeframe, 10) * (timeframe.endsWith("m") ? 60 : timeframe.endsWith("h") ? 3600 : 86400);
   const closed = (candleUnixSec(latest) + intervalSec) * 1000 <= nowMs ? latest : slice.at(-2)!;
   const out: DetectedPattern[] = [];
-  const add = (name: PatternName, fit: Fit | null) => {
+  const add = (name: PatternName, fit: Fit | null, inner = false) => {
     if (!fit) return;
     const status = breakoutStatus(fit, latest, closed);
+    if (currentPrice <= Math.min(fit.stopLoss, fit.takeProfit) || currentPrice >= Math.max(fit.stopLoss, fit.takeProfit)) return;
     out.push({
       name,
-      displayName: DISPLAY[name] ?? name,
+      displayName: (DISPLAY[name] ?? name) + (inner ? " (inner)" : ""),
       status,
       entryPrice: fit.entry,
       stopLoss: fit.stopLoss,
@@ -350,18 +380,36 @@ export function detectTextbookPatterns(
   };
   // Flags don't require four zigzag pivots. A clean pole and shallow coil
   // often have fewer swings than a scanner tuned for reversals will return.
-  add("bull_flag", fitFlag(slice, true, timeframe));
-  add("bear_flag", fitFlag(slice, false, timeframe));
-  add("ascending_triangle", fitChannel(slice, pivots, "ascending", closed));
-  add("descending_triangle", fitChannel(slice, pivots, "descending", closed));
-  add("symmetrical_triangle", fitChannel(slice, pivots, "symmetrical", closed));
-  add("rising_wedge", fitChannel(slice, pivots, "rising", closed));
-  add("falling_wedge", fitChannel(slice, pivots, "falling", closed));
+  for (const bullish of [true, false]) {
+    const name = bullish ? "bull_flag" : "bear_flag";
+    const flags = fitFlag(slice, bullish, timeframe, tick, closed !== latest);
+    for (const primary of flags) {
+      add(name, primary);
+      const coil = slice.slice(primary.poleEnd + 1);
+      if (coil.length >= limits.minCoil + 4) {
+        for (const nested of fitFlag(coil, bullish, timeframe, tick, closed !== latest, true)) {
+          add(name, nested, true);
+        }
+      }
+    }
+  }
+  // The range-based zigzag can skip clean local turns on wide-range bars.
+  // Retry the scanner's three-bar swing pivots, still requiring the same
+  // two-touch, convergence, containment and right-edge tests.
+  const { highs, lows } = findPivotHighsLows(slice, 3);
+  const swings: Pivot[] = [
+    ...highs.map((p) => ({ ...p, kind: "H" as const })),
+    ...lows.map((p) => ({ ...p, kind: "L" as const })),
+  ].sort((a, b) => a.idx - b.idx);
+  for (const kind of ["ascending", "descending", "symmetrical", "rising", "falling"] as const) {
+    const name = kind === "rising" || kind === "falling" ? `${kind}_wedge` as const : `${kind}_triangle` as const;
+    add(name, fitChannel(slice, pivots, kind, closed, tick) ?? fitChannel(slice, swings, kind, closed, tick));
+  }
   if (supportsReversals(timeframe)) {
-    add("head_and_shoulders", fitHs(slice, pivots, false));
-    add("inverse_head_and_shoulders", fitHs(slice, pivots, true));
-    add("double_top", fitDouble(slice, pivots, true));
-    add("double_bottom", fitDouble(slice, pivots, false));
+    add("head_and_shoulders", fitHs(slice, pivots, false, tick));
+    add("inverse_head_and_shoulders", fitHs(slice, pivots, true, tick));
+    add("double_top", fitDouble(slice, pivots, true, tick));
+    add("double_bottom", fitDouble(slice, pivots, false, tick));
   }
   return out;
 }

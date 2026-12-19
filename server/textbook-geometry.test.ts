@@ -244,7 +244,7 @@ describe("invalid channels", () => {
 });
 
 describe("reversals and chart projection", () => {
-  it.each(Object.entries(intervals))("limits genuine doubles and shoulders to 30m+ (%s)", (tf, minutes) => {
+  it.each(Object.entries(intervals))("detects genuine doubles and shoulders on %s", (tf, minutes) => {
     for (const inverse of [false, true]) {
       const setups = [
         [inverse ? "inverse_head_and_shoulders" : "head_and_shoulders",
@@ -255,16 +255,13 @@ describe("reversals and chart projection", () => {
       for (const [name, prices] of setups) {
         const candles = bars([...Array(210).fill(95), ...prices], minutes, inverse);
         const result = gatherMultiPatternCandidates(candles, tf).rows.find(({ p }) => p.name === name);
-        if (minutes < 30) expect(result).toBeUndefined();
-        else {
-          expect(result).toBeDefined();
-          expectLevels(result!.p);
-        }
+        expect(result).toBeDefined();
+        expectLevels(result!.p);
       }
     }
   });
 
-  it("requires both shoulders, a real neckline, and at least 30m", () => {
+  it("requires both shoulders and a real neckline on every timeframe", () => {
     const prices = path([0, 95], [28, 105], [35, 100], [42, 110], [49, 100.5], [56, 105.3], [60, 102]);
     for (const inverse of [false, true]) {
       const candles = bars(prices, 30, inverse);
@@ -272,18 +269,22 @@ describe("reversals and chart projection", () => {
       const p = detectTextbookPatterns(candles, "30m").find((v) => v.name === name)!;
       expect(p.sketch?.anchors).toHaveLength(5);
       expect(p.sketch?.lines.find((l) => l.role === "neck")?.b.price).toBe(p.entryPrice);
-      for (const tf of ["1m", "3m", "5m", "15m"]) expect(refineWithTextbook(candles, p, tf)).toBeNull();
+      for (const tf of ["1m", "5m", "15m", "1h", "4h"]) {
+        expect(refineWithTextbook(candles, p, tf)?.name).toBe(name);
+      }
       const zigzag = bars(path([0, 95], [28, 105], [35, 102], [42, 110], [49, 107], [56, 109.9], [60, 108]), 30, inverse);
       expect(refineWithTextbook(zigzag, p, "30m")).toBeNull();
     }
   });
 
-  it("requires a real middle turn for doubles and rejects them below 30m", () => {
+  it("requires a real middle turn for doubles on every timeframe", () => {
     for (const bottom of [false, true]) {
       const candles = bars(path([0, 95], [28, 105], [36, 101], [44, 105.1], [48, 103]), 60, bottom);
       const name = bottom ? "double_bottom" : "double_top";
       expect(detectTextbookPatterns(candles, "1h").find((p) => p.name === name)?.sketch?.anchors).toHaveLength(3);
-      expect(gatherMultiPatternCandidates(candles, "15m").rows.some(({ p }) => p.name === name)).toBe(false);
+      expect(detectTextbookPatterns(candles, "15m").find((p) => p.name === name)?.sketch?.anchors).toHaveLength(3);
+      const noMiddle = bars(path([0, 95], [28, 105], [44, 105.1], [48, 103]), 60, bottom);
+      expect(gatherMultiPatternCandidates(noMiddle, "1h").rows.some(({ p }) => p.name === name)).toBe(false);
     }
   });
 

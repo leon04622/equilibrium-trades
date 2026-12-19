@@ -331,10 +331,9 @@ export function PatternScannerUI() {
   const signals = useMemo(() => {
     if (isError) return [];
     const map = new Map<string, PatternSignal>();
-    const dedupeKey = (p: PatternSignal) =>
-      `${p.coin}|${p.timeframe}|${p.patternName}|${p.patternStatus}`;
-    for (const p of fastQuery.data?.patterns ?? []) map.set(dedupeKey(p), p);
-    for (const p of slowQuery.data?.patterns ?? []) map.set(dedupeKey(p), p);
+    // IDs include the actual pole, so two independent impulses can coexist.
+    for (const p of fastQuery.data?.patterns ?? []) map.set(p.id, p);
+    for (const p of slowQuery.data?.patterns ?? []) map.set(p.id, p);
     const merged = [...map.values()].sort(
       (a, b) => new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime(),
     );

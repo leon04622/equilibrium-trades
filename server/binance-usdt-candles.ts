@@ -36,7 +36,46 @@ export type UsdtCandleFeed = {
   available: boolean;
   symbol: string | null;
   reason: UsdtFeedReason;
+  venue?: "spot" | "futures";
 };
+
+// One exchangeInfo request per venue, shared by all symbols and timeframes.
+// Binance pads klines with zeros, so string length is not its order tick.
+const tickCache = new Map<string, { expires: number; ticks: Promise<Map<string, number>> }>();
+
+export async function getBinancePriceTick(feed: UsdtCandleFeed): Promise<number | undefined> {
+  const { symbol, venue } = feed;
+  if (!symbol || !venue || !feed.available) return undefined;
+  let cached = tickCache.get(venue);
+  if (!cached || cached.expires <= Date.now()) {
+    const url = venue === "futures"
+      ? "https://fapi.binance.com/fapi/v1/exchangeInfo"
+      : "https://data-api.binance.vision/api/v3/exchangeInfo";
+    const ticks = fetch(url, { signal: AbortSignal.timeout(3500) })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`exchangeInfo: ${res.status}`);
+        const data = await res.json() as {
+          symbols: { symbol: string; filters: { filterType: string; tickSize?: string }[] }[];
+        };
+        const prices = new Map<string, number>();
+        for (const market of data.symbols) {
+          if (!market.symbol.endsWith("USDT")) continue;
+          const tick = Number(market.filters.find((f) => f.filterType === "PRICE_FILTER")?.tickSize);
+          if (Number.isFinite(tick) && tick > 0) prices.set(market.symbol, tick);
+        }
+        return prices;
+      })
+      .catch(() => {
+        // A metadata outage must not block the scan. Retry on a later pass.
+        const entry = tickCache.get(venue);
+        if (entry) entry.expires = Date.now() + 60_000;
+        return new Map<string, number>();
+      });
+    cached = { expires: Date.now() + 3600_000, ticks };
+    tickCache.set(venue, cached);
+  }
+  return (await cached.ticks).get(symbol);
+}
 
 export function binanceUsdtSymbol(coin: string): string | null {
   const raw = coin.trim();
@@ -150,6 +189,7 @@ export async function getBinanceUsdtCandleFeed(
   let remaining = cap;
   let endTime: number | undefined;
   let host: string | null = null;
+  let venue: UsdtCandleFeed["venue"];
 
   while (remaining > 0) {
     const batch = Math.min(remaining, 1000);
@@ -160,6 +200,7 @@ export async function getBinanceUsdtCandleFeed(
       return remember(emptyFeed("fetch_error", symbol));
     }
     host = result.host;
+    venue ??= host.includes("/fapi/") ? "futures" : "spot";
     if (result.rows.length === 0) break;
     out.unshift(...result.rows);
     remaining -= result.rows.length;
@@ -178,7 +219,7 @@ export async function getBinanceUsdtCandleFeed(
   }
   const candles = uniq.slice(-cap);
   if (candles.length === 0) return remember(emptyFeed("fetch_error", symbol));
-  return remember({ candles, available: true, symbol, reason: "ok" });
+  return remember({ candles, available: true, symbol, reason: "ok", venue });
 }
 
 export async function getBinanceUsdtCandles(

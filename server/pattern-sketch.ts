@@ -26,6 +26,25 @@ function barStep(candles: HyperliquidCandle[]): number {
   return Math.max(1, a - b);
 }
 
+/** Offline/metadata-outage fallback only. Ignore padded zeros and floating
+ * point residue; the exchange's PRICE_FILTER takes precedence when available. */
+export function observedPriceTick(candles: HyperliquidCandle[]): number {
+  let decimals = 0;
+  for (const c of candles.slice(-64)) {
+    for (const raw of [c.o, c.h, c.l, c.c]) {
+      const [value, exponent] = Number(Number(raw).toPrecision(10)).toString().split("e");
+      decimals = Math.max(decimals, (value!.split(".")[1]?.length ?? 0) - Number(exponent ?? 0));
+    }
+  }
+  return 10 ** -decimals;
+}
+
+/** Crypto Lifer: the stop is one tick past the wick that kills the idea
+ * (flag = pole origin / pool; wedge = last extreme; triangle = opposite touch). */
+export function structuralStop(wick: number, long: boolean, tick: number): number {
+  return Number((wick + (long ? -tick : tick)).toPrecision(14));
+}
+
 function horizontalLine(
   candles: HyperliquidCandle[],
   i0: number,
@@ -64,6 +83,7 @@ export function withTradeLevels(
 }
 
 export type ChannelKind = "ascending" | "descending" | "symmetrical" | "rising" | "falling";
+export const MAX_CHANNEL_BARS = 80;
 
 /** Both edges must describe the same recent stretch of candles. Compare gaps
  * at common x coordinates, not high and low prices from different bars. */
@@ -83,12 +103,13 @@ export function sketchConvergence(
   const start = Math.min(h0.idx, l0.idx);
   const span = end - start;
   const wedge = kind === "rising" || kind === "falling";
-  if (span < (wedge ? 18 : 14) || span > 56) return undefined;
+  if (span < (wedge ? 12 : 10) || span > MAX_CHANNEL_BARS) return undefined;
   // H-L-L-H can just be a dump and recovery. Require a complete return
   // to each rail in turn (H-L-H-L or its mirror), with both rails current.
   if ((h0.idx - l0.idx) * (h1.idx - l1.idx) <= 0 || Math.abs(h0.idx - l0.idx) > span * 0.38) return undefined;
-  if (Math.min(h1.idx - h0.idx, l1.idx - l0.idx) < Math.max(wedge ? 10 : 7, span * 0.4)) return undefined;
-  if (end - Math.max(h1.idx, l1.idx) > 6 || end - Math.min(h1.idx, l1.idx) > Math.min(10, span * 0.4)) return undefined;
+  if (Math.min(h1.idx - h0.idx, l1.idx - l0.idx) < Math.max(wedge ? 7 : 5, span * 0.32)) return undefined;
+  if (end - Math.max(h1.idx, l1.idx) > Math.min(10, span * 0.35)
+    || end - Math.min(h1.idx, l1.idx) > Math.min(16, span * 0.48)) return undefined;
   if (Math.min(h1.idx, l1.idx) <= Math.max(h0.idx, l0.idx)) return undefined;
 
   const dh = h1.price - h0.price;
@@ -110,7 +131,7 @@ export function sketchConvergence(
   const width = top(start) - bottom(start);
   const remaining = top(end) - bottom(end);
   if (width < Math.max(typicalRange * 2.4, scale * (wedge ? 0.003 : 0.0015))) return undefined;
-  if (remaining < Math.max(typicalRange * 0.55, width * 0.15) || remaining > width * 0.8) return undefined;
+  if (remaining < Math.max(typicalRange * 0.55, width * 0.15) || remaining > width * 0.88) return undefined;
   if (wedge && Math.min(Math.abs(dh), Math.abs(dl)) < width * 0.14) return undefined;
 
   // A couple of wicks can probe the rails. Don't draw through bodies or a
@@ -189,6 +210,7 @@ export function flagGeometry(
   pole: HyperliquidCandle[],
   flag: HyperliquidCandle[],
   bullish: boolean,
+  options: { minCoil?: number; tick?: number; live?: boolean } = {},
 ): { sketch: PatternSketch; entry: number; stopLoss: number; takeProfit: number } | undefined {
   if (pole.length < 2) return undefined;
   const poleHi = extremeBar(pole, "high");
@@ -199,7 +221,7 @@ export function flagGeometry(
   if (end.idx <= start.idx) return undefined;
 
   const coil = pole.slice(end.idx + 1).concat(flag);
-  if (coil.length < 12) return undefined;
+  if (coil.length < Math.max(8, options.minCoil ?? 8)) return undefined;
   const body = coil.slice(0, -2);
   const width = extremeBar(body, "high")!.price - extremeBar(body, "low")!.price;
   const height = poleHi.price - poleLo.price;
@@ -239,14 +261,20 @@ export function flagGeometry(
   if (opening < width * 0.42 || opening > width * 1.45 || closing < typical * 0.45 || closing > opening * 1.35) return undefined;
   const trigger = bullish ? upper.b : lower.b;
   const entry = trigger.price;
-  const stopLoss = start.price * (bullish ? 0.9975 : 1.0015);
+  const tick = options.tick ?? observedPriceTick(pole.concat(coil));
+  const stopLoss = structuralStop(start.price, bullish, tick);
   const takeProfit = entry + (bullish ? height : -height);
   const lastClose = Number(coil[coil.length - 1]!.c);
-  const invalidation = bullish ? lower.b.price : upper.b.price;
-  const tolerance = Math.min(width * 0.08, typical * 0.45);
-  if (bullish ? lastClose < invalidation - tolerance || lastClose >= takeProfit
-              : lastClose > invalidation + tolerance || lastClose <= takeProfit) return undefined;
-  if (takeProfit <= 0) return undefined;
+  if (!(stopLoss > 0 && takeProfit > 0 && (entry - stopLoss) * (takeProfit - entry) > 0)) return undefined;
+  if (bullish ? lastClose <= stopLoss || lastClose >= takeProfit
+              : lastClose >= stopLoss || lastClose <= takeProfit) return undefined;
+  // A temporary probe through the other rail is not a completed channel
+  // failure. The educational stop stays at the impulse origin in either case.
+  const opposite = bullish ? lower : upper;
+  const closed = Number(coil.at(options.live ? -2 : -1)!.c);
+  const railAtClose = opposite.b.price - (options.live ? (opposite.b.price - opposite.a.price) / coil.length : 0);
+  const tolerance = Math.max(width * 0.1, typical * 0.45);
+  if (bullish ? closed < railAtClose - tolerance : closed > railAtClose + tolerance) return undefined;
   const sketch: PatternSketch = {
     lines: [
       { a: { time: tAt(pole, start.idx), price: start.price }, b: { time: t0, price: end.price }, role: "pole" },

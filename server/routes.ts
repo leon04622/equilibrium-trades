@@ -271,7 +271,7 @@ function setPatternScanInsightHeaders(
 function patternScanCacheKey(walletKey: string, coinsParam: string, coins: string[], timeframes: string[]): string {
   const coinPart = coinsParam.trim() || [...coins].sort().join(",");
   const tfPart = [...timeframes].sort().join(",");
-  return `sketch23|${walletKey}|${coinPart}|${tfPart}`;
+  return `sketch25|${walletKey}|${coinPart}|${tfPart}`;
 }
 
 function prunePatternScanCache(): void {
@@ -1452,7 +1452,7 @@ export async function registerRoutes(
 
   // ============ EDUCATIONAL PATTERN SCANNER ============
 
-  // Scan for educational patterns (no entry/SL/TP — for learning)
+  // Sketch levels are educational; they never create or modify orders.
   app.get("/api/signals/patterns", async (req: Request, res: Response) => {
     try {
       if (!(await requirePaidFeatureAccess(req, res))) {

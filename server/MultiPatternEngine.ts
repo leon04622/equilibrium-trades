@@ -27,18 +27,18 @@ function scoreCandidate(p: DetectedPattern, volumeOk: boolean): number {
   return s;
 }
 
-function patternLifecycleKey(p: DetectedPattern): "confirmed" | "pending" | "forming" {
-  if (p.status === "breakout_confirmed") return "confirmed";
-  if (p.status === "breakout_pending") return "pending";
-  return "forming";
+/** Multiple detectors can describe the same structure. A nested impulse,
+ * or a real setup in the other direction, is a different structure. */
+export function patternStructureKey(p: DetectedPattern): string {
+  const pole = p.sketch?.lines.find((line) => line.role === "pole");
+  return pole ? `${p.name}:${pole.a.time}:${pole.b.time}` : p.name;
 }
 
-/** One row per pattern name **and** lifecycle stage so forming setups are not replaced by breakouts. */
 function upsertByScore(
   map: Map<string, { p: DetectedPattern; volumeOk: boolean }>,
   item: { p: DetectedPattern; volumeOk: boolean },
 ) {
-  const k = `${item.p.name}::${patternLifecycleKey(item.p)}`;
+  const k = patternStructureKey(item.p);
   const ex = map.get(k);
   const sNew = scoreCandidate(item.p, item.volumeOk);
   const sOld = ex ? scoreCandidate(ex.p, ex.volumeOk) : -Infinity;
@@ -47,54 +47,12 @@ function upsertByScore(
 
 export type MultiPatternGatherRow = { p: DetectedPattern; volumeOk: boolean };
 
-/**
- * Named pairs that imply opposite directional theses on the same bars.
- * Applied inside `gatherMultiPatternCandidates` for **every** coin and **every** timeframe the scanner
- * evaluates (`analyzeEducationalUniversal` calls this once per TF), so beginners never see both sides at once.
- */
-const OPPOSING_PATTERN_PAIRS: readonly [string, string][] = [
-  ["bull_flag", "bear_flag"],
-  ["double_top", "double_bottom"],
-  ["head_and_shoulders", "inverse_head_and_shoulders"],
-  ["rising_wedge", "falling_wedge"],
-  ["ascending_triangle", "descending_triangle"],
-  ["bullish_pennant", "bearish_pennant"],
-];
-
-/** If both pattern names appear in the candidate set, keep only the higher-scoring side (all lifecycle rows). */
-function filterOpposingNamedPair(
-  rows: MultiPatternGatherRow[],
-  nameA: string,
-  nameB: string,
-): MultiPatternGatherRow[] {
-  const aRows = rows.filter((row) => row.p.name === nameA);
-  const bRows = rows.filter((row) => row.p.name === nameB);
-  if (aRows.length === 0 || bRows.length === 0) return rows;
-
-  const bestA = Math.max(...aRows.map((row) => scoreCandidate(row.p, row.volumeOk)));
-  const bestB = Math.max(...bRows.map((row) => scoreCandidate(row.p, row.volumeOk)));
-  const keepA = bestA >= bestB;
-
-  return rows.filter((row) => {
-    if (keepA && row.p.name === nameB) return false;
-    if (!keepA && row.p.name === nameA) return false;
-    return true;
-  });
-}
-
-function applyBeginnerOpposingFilters(rows: MultiPatternGatherRow[]): MultiPatternGatherRow[] {
-  let out = rows;
-  for (const [a, b] of OPPOSING_PATTERN_PAIRS) {
-    out = filterOpposingNamedPair(out, a, b);
-  }
-  return out;
-}
-
 export function gatherMultiPatternCandidates(
   candles: HyperliquidCandle[],
   timeframe: string,
+  priceTick?: number,
 ): { rows: MultiPatternGatherRow[]; apexResult: ApexGeometricResult } {
-  const fitted = detectTextbookPatterns(candles, timeframe);
+  const fitted = detectTextbookPatterns(candles, timeframe, Date.now(), priceTick);
   const apexResult = runApexGeometricFlagScan(candles, timeframe);
   const candMap = new Map<string, { p: DetectedPattern; volumeOk: boolean }>();
 
@@ -119,8 +77,8 @@ export function gatherMultiPatternCandidates(
   const strictBear = detectStrictFlagWithVolume(candles, false);
   if (strictBear) keep(strictBear.pattern, strictBear.volumeOk);
 
-  const rows = applyBeginnerOpposingFilters(
-    [...candMap.values()].sort((a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk)),
+  const rows = [...candMap.values()].sort(
+    (a, b) => scoreCandidate(b.p, b.volumeOk) - scoreCandidate(a.p, a.volumeOk),
   );
 
   if (!apexResult.pattern) return { rows, apexResult };
@@ -150,26 +108,8 @@ function persistTtlMs(timeframe: string): number {
 }
 
 function patternInvalidated(p: DetectedPattern, price: number): boolean {
-  const bias = getPatternStructuralBias(p);
-  if (bias === "bullish") return price < p.stopLoss || price >= p.takeProfit;
-  if (bias === "bearish") return price > p.stopLoss || price <= p.takeProfit;
-  return false;
+  return price <= Math.min(p.stopLoss, p.takeProfit) || price >= Math.max(p.stopLoss, p.takeProfit);
 }
-
-const STICKY_OPPOSITES: Record<string, string> = {
-  bull_flag: "bear_flag",
-  bear_flag: "bull_flag",
-  bullish_pennant: "bearish_pennant",
-  bearish_pennant: "bullish_pennant",
-  double_top: "double_bottom",
-  double_bottom: "double_top",
-  head_and_shoulders: "inverse_head_and_shoulders",
-  inverse_head_and_shoulders: "head_and_shoulders",
-  rising_wedge: "falling_wedge",
-  falling_wedge: "rising_wedge",
-  ascending_triangle: "descending_triangle",
-  descending_triangle: "ascending_triangle",
-};
 
 /** Smooth intrabar fluctuations only. A new candle must pass the geometry
  * checks again, and reading a cached row must never refresh its deadline. */
@@ -186,13 +126,11 @@ export function persistPatternRows(
     (s) => s.candleTime === candleTime && s.until > now && !patternInvalidated(s.row.p, price),
   );
 
-  const freshNames = new Set(rows.map((r) => r.p.name));
+  const freshKeys = new Set(rows.map((r) => patternStructureKey(r.p)));
   const until = now + persistTtlMs(timeframe);
   const next: StickyEntry[] = rows.map((row) => ({ row, until, candleTime }));
   for (const s of prev) {
-    if (freshNames.has(s.row.p.name)) continue;
-    const opp = STICKY_OPPOSITES[s.row.p.name];
-    if (opp && rows.some((r) => r.p.name === opp)) continue;
+    if (freshKeys.has(patternStructureKey(s.row.p))) continue;
     next.push(s);
   }
 
