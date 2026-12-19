@@ -160,15 +160,17 @@ function isHtf(tf: string): boolean {
 }
 
 function maxPoleBars(tf: string): number {
-  if (tf === "4h" || tf === "1d") return 14;
-  if (tf === "1h" || tf === "2h") return 18;
-  return 28;
+  if (tf === "1m") return 48;
+  if (tf === "3m" || tf === "5m") return 40;
+  if (tf === "4h" || tf === "1d") return 18;
+  if (tf === "1h" || tf === "2h") return 24;
+  return 36;
 }
 
 function maxFlagBars(tf: string): number {
-  if (tf === "4h" || tf === "1d") return 14;
-  if (tf === "1h" || tf === "2h") return 20;
-  return 34;
+  if (tf === "4h" || tf === "1d") return 16;
+  if (tf === "1h" || tf === "2h") return 22;
+  return 36;
 }
 
 function minPolePct(tf: string): number {
@@ -223,7 +225,7 @@ function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
     chosen = { poleHigh, poleLow, h0, h1, l0, l1, poleH };
     break;
   }
-  if (!chosen) return null;
+  if (!chosen) return fitRightEdgeFlag(candles, false, tf);
   const { h0, h1, l0, l1, poleH } = chosen;
   const extra = 4;
   const upper = nearlyFlat(h0.price, h1.price)
@@ -250,9 +252,77 @@ function fitBearFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
   };
 }
 
+function fitRightEdgeFlag(candles: HyperliquidCandle[], bullish: boolean, tf: string): Fit | null {
+  const n = candles.length;
+  if (n < 16) return null;
+  let best: Fit | null = null;
+  let bestSc = -1;
+  const maxP = maxPoleBars(tf);
+  const maxF = maxFlagBars(tf);
+  for (let flagLen = 5; flagLen <= maxF; flagLen += 2) {
+    for (let poleLen = 6; poleLen <= maxP; poleLen += 2) {
+      if (n < poleLen + flagLen) continue;
+      const pole = candles.slice(n - flagLen - poleLen, n - flagLen);
+      const flag = candles.slice(n - flagLen);
+      const poleTop = Math.max(...pole.map((c) => px(c, "h")));
+      const poleBot = Math.min(...pole.map((c) => px(c, "l")));
+      const poleH = poleTop - poleBot;
+      if (poleH <= 0) continue;
+      const polePct = (poleH / (bullish ? poleBot : poleTop)) * 100;
+      if (polePct < minPolePct(tf) * 0.85) continue;
+      const p0 = px(pole[0]!, "c");
+      const p1 = px(pole[pole.length - 1]!, "c");
+      if (bullish && p1 <= p0) continue;
+      if (!bullish && p1 >= p0) continue;
+      const flagHi = Math.max(...flag.map((c) => px(c, "h")));
+      const flagLo = Math.min(...flag.map((c) => px(c, "l")));
+      const flagRange = flagHi - flagLo;
+      if (flagRange / poleH > 0.58) continue;
+      if (bullish) {
+        if (flagLo < poleBot) continue;
+        if ((poleTop - flagLo) / poleH > 0.55) continue;
+      } else {
+        if (flagHi > poleTop) continue;
+        if ((flagHi - poleBot) / poleH > 0.55) continue;
+      }
+      const iFlag0 = n - flagLen;
+      const iFlagN = n - 1;
+      const extra = 4;
+      const upper = nearlyFlat(flagHi, flagHi)
+        ? horizontalSR(candles, iFlag0, iFlagN, flagHi, extra, "channel")
+        : line(candles, iFlag0, flagHi, iFlagN, px(flag[flag.length - 1]!, "h"), extra, "channel");
+      const lower = line(candles, iFlag0, flagLo, iFlagN, px(flag[flag.length - 1]!, "l"), extra, "channel");
+      if (bullish && lower.b.price >= upper.b.price) continue;
+      const entry = bullish ? flagHi : flagLo;
+      const sl = bullish ? flagLo * 0.9985 : flagHi * 1.0015;
+      const tp = bullish ? entry + poleH : entry - poleH;
+      const sc = (bullish ? 1 : 0) + polePct + (flagRange / poleH < 0.35 ? 8 : 0);
+      if (sc <= bestSc) continue;
+      bestSc = sc;
+      best = {
+        confidence: 61,
+        entry,
+        stopLoss: sl,
+        takeProfit: tp,
+        sketch: {
+          lines: [upper, lower, measuredMove(bullish ? upper.b : lower.b, poleH, bullish, barSec(candles))],
+          fill: [upper.a, upper.b, lower.b, lower.a],
+          anchors: [
+            pt(candles, iFlag0, bullish ? flagHi : flagLo),
+            pt(candles, iFlagN, bullish ? flagHi : flagLo),
+          ],
+          label: bullish ? "Bull flag" : "Bear flag",
+          levels: levelsOf(entry, sl, tp),
+        },
+      };
+    }
+  }
+  return best;
+}
+
 function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): Fit | null {
   const n = candles.length;
-  const look = isHtf(tf) ? 36 : 80;
+  const look = isHtf(tf) ? 64 : tf === "1m" ? 280 : 140;
   const recent = pivots.filter((p) => p.idx >= n - look);
   const highs = recent.filter((p) => p.kind === "H");
   const lows = recent.filter((p) => p.kind === "L");
@@ -292,7 +362,7 @@ function fitBullFlag(candles: HyperliquidCandle[], pivots: Pivot[], tf = "5m"): 
     chosen = { poleHigh, poleLow, h0, h1, l0, l1, poleH };
     break;
   }
-  if (!chosen) return null;
+  if (!chosen) return fitRightEdgeFlag(candles, true, tf);
   const { h0, h1, l0, l1, poleH } = chosen;
   const extra = 4;
   const upper = nearlyFlat(h0.price, h1.price, 0.004)
@@ -679,7 +749,9 @@ const DISPLAY: Record<string, string> = {
 
 /** Primary detections that already look like the drawing. */
 export function detectTextbookPatterns(candles: HyperliquidCandle[], timeframe: string): DetectedPattern[] {
-  const slice = candles.slice(-Math.min(candles.length, isHtf(timeframe) ? 48 : 160));
+  const take =
+    timeframe === "1m" ? 360 : timeframe === "3m" ? 240 : timeframe === "5m" ? 220 : isHtf(timeframe) ? 80 : 180;
+  const slice = candles.slice(-Math.min(candles.length, take));
   const names: PatternName[] = ["bear_flag", "bull_flag", "ascending_triangle", "descending_triangle", "symmetrical_triangle"];
   if (timeframe !== "1m" && timeframe !== "3m" && timeframe !== "5m" && timeframe !== "15m") {
     names.push("head_and_shoulders", "inverse_head_and_shoulders", "rising_wedge", "falling_wedge");
@@ -746,7 +818,9 @@ export function refineWithTextbook(
       return null;
     }
   }
-  const slice = candles.slice(-Math.min(candles.length, isHtf(timeframe) ? 48 : 160));
+  const take =
+    timeframe === "1m" ? 360 : timeframe === "3m" ? 240 : timeframe === "5m" ? 220 : isHtf(timeframe) ? 80 : 180;
+  const slice = candles.slice(-Math.min(candles.length, take));
   const fit = fitForName(slice, pattern.name, timeframe);
   if (!fit) return null;
   const status = statusFromFit(slice, pattern.name, fit);
