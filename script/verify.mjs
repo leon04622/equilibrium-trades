@@ -106,8 +106,10 @@ try {
   console.log("verify: ✓ GET /api/hyperliquid/candles/BTC");
 
   // Ensures bundled CJS + p-limit (educational scan) work — regression caught on Railway.
+  // Patterns are Pro-gated; use the built-in master bypass wallet so CI can still exercise the scanner.
   const pat = await fetch(
-    `${base}/api/signals/patterns?coins=BTC&timeframes=1h`
+    `${base}/api/signals/patterns?coins=BTC&timeframes=1h`,
+    { headers: { "x-wallet-address": "0x115560812df8e7515eecc957b6796531e936edd9" } },
   );
   if (!pat.ok) throw new Error(`/api/signals/patterns ${pat.status}`);
   const patterns = await pat.json();
