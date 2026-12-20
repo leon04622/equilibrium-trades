@@ -221,12 +221,16 @@ export function flagGeometry(
   if (end.idx <= start.idx) return undefined;
 
   const coil = pole.slice(end.idx + 1).concat(flag);
-  if (coil.length < Math.max(8, options.minCoil ?? 8)) return undefined;
+  // A textbook flag can start coiling on the first 4 bars after the pole.
+  // Waiting for 8–12 bars hides the live setup after a single impulse candle.
+  if (coil.length < Math.max(4, options.minCoil ?? 4)) return undefined;
   const body = coil.slice(0, -2);
+  if (body.length < 2) return undefined;
   const width = extremeBar(body, "high")!.price - extremeBar(body, "low")!.price;
   const height = poleHi.price - poleLo.price;
-  const typical = medianRange(body);
-  if (width <= 0 || width < typical * 1.45 || width > height * 0.7) return undefined;
+  const typical = Math.min(medianRange(pole), medianRange(body));
+  const minWidth = Math.max(height * 0.03, typical * 0.55);
+  if (width <= 0 || width < minWidth || width > height * 0.72) return undefined;
   const t0 = tAt(pole, end.idx);
   const step = barStep(coil);
   const t1 = tAt(coil, coil.length - 1);
@@ -254,42 +258,52 @@ export function flagGeometry(
       role: "channel",
     };
   };
-  const upper = rail(true);
-  const lower = rail(false);
-  const opening = upper.a.price - lower.a.price;
-  const closing = upper.b.price - lower.b.price;
-  if (opening < width * 0.42 || opening > width * 1.45 || closing < typical * 0.45 || closing > opening * 1.35) return undefined;
-  const trigger = bullish ? upper.b : lower.b;
-  const entry = trigger.price;
+  const boxHigh = extremeBar(body, "high")!.price;
+  const boxLow = extremeBar(body, "low")!.price;
+  const candidates: { upper: PatternSketchLine; lower: PatternSketchLine }[] = [
+    { upper: rail(true), lower: rail(false) },
+    {
+      upper: { a: { time: t0, price: boxHigh }, b: { time: t1, price: boxHigh }, role: "channel" },
+      lower: { a: { time: t0, price: boxLow }, b: { time: t1, price: boxLow }, role: "channel" },
+    },
+  ];
   const tick = options.tick ?? observedPriceTick(pole.concat(coil));
   const stopLoss = structuralStop(start.price, bullish, tick);
-  const takeProfit = entry + (bullish ? height : -height);
   const lastClose = Number(coil[coil.length - 1]!.c);
-  if (!(stopLoss > 0 && takeProfit > 0 && (entry - stopLoss) * (takeProfit - entry) > 0)) return undefined;
-  if (bullish ? lastClose <= stopLoss || lastClose >= takeProfit
-              : lastClose >= stopLoss || lastClose <= takeProfit) return undefined;
-  // A temporary probe through the other rail is not a completed channel
-  // failure. The educational stop stays at the impulse origin in either case.
-  const opposite = bullish ? lower : upper;
   const closed = Number(coil.at(options.live ? -2 : -1)!.c);
-  const railAtClose = opposite.b.price - (options.live ? (opposite.b.price - opposite.a.price) / coil.length : 0);
   const tolerance = Math.max(width * 0.1, typical * 0.45);
-  if (bullish ? closed < railAtClose - tolerance : closed > railAtClose + tolerance) return undefined;
-  const sketch: PatternSketch = {
-    lines: [
-      { a: { time: tAt(pole, start.idx), price: start.price }, b: { time: t0, price: end.price }, role: "pole" },
-      upper,
-      lower,
-      { a: trigger, b: { time: t1 + step * 8, price: takeProfit }, role: "target" },
-    ],
-    label: bullish ? "Bull flag" : "Bear flag",
-    levels: [
-      { price: entry, label: "Trigger", role: "entry" },
-      { price: stopLoss, label: "SL", role: "sl" },
-      { price: takeProfit, label: "TP", role: "tp" },
-    ],
-  };
-  return { sketch, entry, stopLoss, takeProfit };
+  for (const { upper, lower } of candidates) {
+    const opening = upper.a.price - lower.a.price;
+    const closing = upper.b.price - lower.b.price;
+    if (opening < width * 0.42 || opening > width * 1.45 || closing < typical * 0.45 || closing > opening * 1.35) continue;
+    const trigger = bullish ? upper.b : lower.b;
+    const entry = trigger.price;
+    const takeProfit = entry + (bullish ? height : -height);
+    if (!(stopLoss > 0 && takeProfit > 0 && (entry - stopLoss) * (takeProfit - entry) > 0)) continue;
+    if (bullish ? lastClose <= stopLoss || lastClose >= takeProfit
+                : lastClose >= stopLoss || lastClose <= takeProfit) continue;
+    // A temporary probe through the other rail is not a completed channel
+    // failure. The educational stop stays at the impulse origin in either case.
+    const opposite = bullish ? lower : upper;
+    const railAtClose = opposite.b.price - (options.live ? (opposite.b.price - opposite.a.price) / coil.length : 0);
+    if (bullish ? closed < railAtClose - tolerance : closed > railAtClose + tolerance) continue;
+    const sketch: PatternSketch = {
+      lines: [
+        { a: { time: tAt(pole, start.idx), price: start.price }, b: { time: t0, price: end.price }, role: "pole" },
+        upper,
+        lower,
+        { a: trigger, b: { time: t1 + step * 8, price: takeProfit }, role: "target" },
+      ],
+      label: bullish ? "Bull flag" : "Bear flag",
+      levels: [
+        { price: entry, label: "Trigger", role: "entry" },
+        { price: stopLoss, label: "SL", role: "sl" },
+        { price: takeProfit, label: "TP", role: "tp" },
+      ],
+    };
+    return { sketch, entry, stopLoss, takeProfit };
+  }
+  return undefined;
 }
 
 export function sketchFlagChannel(

@@ -111,12 +111,56 @@ describe("right-edge flag", () => {
     expect(rows.some(({ p }) => p.name === "ascending_triangle")).toBe(true);
   });
 
-  it("does not label a four-bar coil or duplicate a confirmed breakout as forming", () => {
+  it("does not label a four-bar coil on higher timeframes or duplicate a confirmed breakout as forming", () => {
     expect(detectTextbookPatterns(flag(4), "2h").some((p) => p.name === "bull_flag")).toBe(false);
     const candles = flag(32);
     candles.splice(-2, 2, ...bars([...Array(candles.length - 2).fill(100), 111, 111.5]).slice(-2));
     const flags = detectTextbookPatterns(candles, "5m").filter((p) => p.name === "bull_flag");
     expect(flags.map((p) => p.status)).toEqual(["breakout_confirmed"]);
+  });
+
+  it("does not keep a bear flag on a 1h while a live impulse candle is still printing higher", () => {
+    const t0 = 1_766_200_000_000;
+    const hour = (i: number, o: number, h: number, l: number, c: number) => ({
+      t: t0 + i * 3_600_000, o: String(o), h: String(h), l: String(l), c: String(c), v: "1",
+    });
+    const candles = [
+      ...Array.from({ length: 36 }, (_, i) => hour(i, 47200, 47320, 47100, 47240)),
+      hour(36, 47300, 47306, 46800, 46850),
+      hour(37, 46850, 46900, 46400, 46480),
+      hour(38, 46480, 46540, 46150, 46200),
+      hour(39, 46200, 46754, 46232, 46500),
+      hour(40, 46500, 46680, 46300, 46480),
+      hour(41, 46480, 46620, 46380, 46490),
+      hour(42, 46490, 46575, 46395, 46488),
+      hour(43, 46488, 47405, 46470, 47266),
+    ];
+    const names = detectTextbookPatterns(candles, "1h", candles.at(-1)!.t + 60_000).map((p) => p.name);
+    expect(names).not.toContain("bear_flag");
+  });
+
+  it("labels a sharp 5m impulse plus a four-bar coil as a forming bull flag", () => {
+    const base = Array.from({ length: 40 }, (_, i) => ({
+      t: 1_766_233_800_000 + i * 300_000,
+      o: "46480", h: "46540", l: "46450", c: "46510",
+    }));
+    const rows = [
+      ...base,
+      { t: 1_766_245_800_000, o: "46488", h: "46563", l: "46470", c: "46551" },
+      { t: 1_766_246_100_000, o: "46551", h: "47405", l: "46538", c: "47361" },
+      { t: 1_766_246_400_000, o: "47361", h: "47361", l: "46924", c: "47081" },
+      { t: 1_766_246_700_000, o: "47082", h: "47228", l: "47003", c: "47113" },
+      { t: 1_766_247_000_000, o: "47114", h: "47227", l: "47030", c: "47166" },
+      { t: 1_766_247_300_000, o: "47170", h: "47307", l: "47169", c: "47248" },
+    ].map((c) => ({ ...c, v: "1" }));
+    const found = detectTextbookPatterns(rows, "5m", rows.at(-1)!.t + 60_000)
+      .find((p) => p.name === "bull_flag");
+    expect(found?.status).toBe("forming");
+    expect(found?.displayName).toMatch(/Bull Flag/i);
+    expect(found?.entryPrice).toBeGreaterThan(47200);
+    expect(found?.stopLoss).toBeLessThan(46550);
+    expect(found?.takeProfit).toBeGreaterThan(found!.entryPrice);
+    expect(found?.sketch?.label).toMatch(/Bull flag/i);
   });
 
   it.each(Object.entries(intervals))("waits for an actual %s close, not a live print or wick", (tf, minutes) => {
