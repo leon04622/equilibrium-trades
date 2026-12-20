@@ -43,4 +43,64 @@ describe("pickFeaturedChartSignals", () => {
     expect(picked).toHaveLength(1);
     expect(picked[0]?.patternName).toBe("Bull Flag");
   });
+
+  it("features the bull flag when 21 is above 200 even if a bear flag is also forming", () => {
+    const picked = pickFeaturedChartSignals([
+      {
+        sma21: 46740,
+        sma200: 46124,
+        bias: "bearish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bear Flag",
+      },
+      {
+        sma21: 46740,
+        sma200: 46124,
+        bias: "bullish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bull Flag",
+      },
+    ]);
+    expect(picked[0]?.patternName).toBe("Bull Flag");
+  });
+
+  it("does not let a missing 200 SMA pick Bear Flag alphabetically over Bull Flag", () => {
+    const picked = pickFeaturedChartSignals([
+      {
+        sma21: 46800,
+        sma200: null,
+        bias: "bearish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bear Flag",
+      },
+      {
+        sma21: 46800,
+        sma200: null,
+        bias: "bullish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bull Flag",
+      },
+    ]);
+    expect(picked[0]?.patternName).toBe("Bull Flag");
+  });
+
+  it("keeps a bear flag when 21 is below 200", () => {
+    const picked = pickFeaturedChartSignals([
+      {
+        sma21: 48526,
+        sma200: 68850,
+        bias: "bearish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bear Flag",
+      },
+      {
+        sma21: 48526,
+        sma200: 68850,
+        bias: "bullish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bull Flag",
+      },
+    ]);
+    expect(picked[0]?.patternName).toBe("Bear Flag");
+  });
 });

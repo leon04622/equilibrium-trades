@@ -69,22 +69,34 @@ type RankedPattern = {
   patternName: string;
 };
 
-/** Rank, never veto. The scanner and chart must agree even when a neutral
- * triangle is forming alongside a trend-aligned setup awaiting its close. */
-export function comparePatternPriority(a: RankedPattern, b: RankedPattern): number {
-  const trend = (s: RankedPattern) => {
-    if (s.sma200 == null || s.sma21 === s.sma200 || s.bias === "neutral") return 0;
+/** Crypto Lifer: 21 vs 200 sets direction. Continuation in that direction
+ * outranks a counter-trend coil. Missing 200 SMA must not prefer "Bear Flag"
+ * alphabetically over a bull flag on the same window. */
+export function trendAlignmentScore(s: RankedPattern): number {
+  if (s.bias === "neutral") return 0;
+  if (s.sma200 != null && s.sma21 !== s.sma200) {
     return (s.sma21 > s.sma200) === (s.bias === "bullish") ? 1 : -1;
-  };
+  }
+  if (/flag|pennant/i.test(s.patternName)) return s.bias === "bullish" ? 0.5 : -0.5;
+  return 0;
+}
+
+export function comparePatternPriority(a: RankedPattern, b: RankedPattern): number {
   const stage = { forming: 2, breakout_watch: 1, developed: 0 };
   const family = (name: string) => /flag|pennant/i.test(name) ? 4 : /triangle/i.test(name) ? 3
     : /wedge/i.test(name) ? 2 : /head|double/i.test(name) ? 1 : 0;
-  return trend(b) - trend(a) || stage[b.patternStatus] - stage[a.patternStatus]
-    || family(b.patternName) - family(a.patternName) || a.patternName.localeCompare(b.patternName);
+  return trendAlignmentScore(b) - trendAlignmentScore(a)
+    || stage[b.patternStatus] - stage[a.patternStatus]
+    || family(b.patternName) - family(a.patternName)
+    || Number(b.bias === "bullish") - Number(a.bias === "bullish")
+    || a.patternName.localeCompare(b.patternName);
 }
 
-/** Chart overlay: one pattern for this coin × timeframe. Never stack a second sketch. */
+/** Chart overlay: one pattern for this coin × timeframe. Never stack a second sketch.
+ * If any setup is strictly 21/200-aligned, ignore counter-trend sketches. */
 export function pickFeaturedChartSignals<T extends RankedPattern>(signals: T[]): T[] {
   if (!signals.length) return [];
-  return [...signals].sort(comparePatternPriority).slice(0, 1);
+  const aligned = signals.filter((s) => trendAlignmentScore(s) > 0);
+  const pool = aligned.length ? aligned : signals;
+  return [...pool].sort(comparePatternPriority).slice(0, 1);
 }

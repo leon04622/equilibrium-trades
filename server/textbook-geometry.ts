@@ -20,9 +20,9 @@ const WINDOWS: Record<string, { lookback: number; pole: number; coil: number; mi
   "15m": { lookback: 320, pole: 64, coil: 200, minCoil: 4, minPct: 0.20 },
   "30m": { lookback: 280, pole: 56, coil: 160, minCoil: 4, minPct: 0.24 },
   "1h":  { lookback: 240, pole: 48, coil: 130, minCoil: 4, minPct: 0.24 },
-  "2h":  { lookback: 220, pole: 44, coil: 120, minCoil: 7,  minPct: 0.28 },
-  "4h":  { lookback: 200, pole: 40, coil: 100, minCoil: 6,  minPct: 0.32 },
-  "1d":  { lookback: 180, pole: 36, coil: 80,  minCoil: 6,  minPct: 0.40 },
+  "2h":  { lookback: 220, pole: 44, coil: 120, minCoil: 4, minPct: 0.28 },
+  "4h":  { lookback: 200, pole: 40, coil: 100, minCoil: 4, minPct: 0.32 },
+  "1d":  { lookback: 180, pole: 36, coil: 80,  minCoil: 4, minPct: 0.40 },
 };
 
 export function supportsReversals(tf: string): boolean {

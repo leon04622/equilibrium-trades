@@ -111,8 +111,8 @@ describe("right-edge flag", () => {
     expect(rows.some(({ p }) => p.name === "ascending_triangle")).toBe(true);
   });
 
-  it("does not label a four-bar coil on higher timeframes or duplicate a confirmed breakout as forming", () => {
-    expect(detectTextbookPatterns(flag(4), "2h").some((p) => p.name === "bull_flag")).toBe(false);
+  it("does not label a three-bar coil on higher timeframes or duplicate a confirmed breakout as forming", () => {
+    expect(detectTextbookPatterns(flag(3), "2h").some((p) => p.name === "bull_flag")).toBe(false);
     const candles = flag(32);
     candles.splice(-2, 2, ...bars([...Array(candles.length - 2).fill(100), 111, 111.5]).slice(-2));
     const flags = detectTextbookPatterns(candles, "5m").filter((p) => p.name === "bull_flag");
