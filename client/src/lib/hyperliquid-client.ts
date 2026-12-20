@@ -5,29 +5,22 @@ import { signL1Action as sdkSignL1Action, PrivateKeySigner } from "@nktkas/hyper
 import {
   HL_BUILDER_ADDRESS as BUILDER_ADDRESS,
   HL_BUILDER_MAX_FEE_RATE,
-  HL_BUILDER_FEE_F,
   HL_REFERRAL_CODE as PLATFORM_REFERRAL_CODE,
   isBuilderFeeConfigured,
 } from "@/lib/hyperliquid-platform-config";
-
-function formatHlExchangeError(result: unknown): string {
-  if (result == null) return "Exchange returned an empty response.";
-  const r = result as {
-    status?: string;
-    response?: string | { data?: unknown; type?: string };
-    error?: string;
-  };
-  if (typeof r.response === "string" && r.response.trim()) return r.response.trim();
-  if (r.response && typeof r.response === "object" && r.response.data != null) {
-    const d = r.response.data;
-    return typeof d === "string" ? d : JSON.stringify(d);
-  }
-  if (r.error && String(r.error).trim()) return String(r.error).trim();
-  return JSON.stringify(result);
-}
 import { isUserRejectedWalletError } from "@/lib/wallet-errors";
 import { signTypedDataHyperliquid } from "@/lib/eip712-typed-data";
 import { fetchApexHlOnboardingSnapshot } from "@/lib/hyperliquid-onboarding";
+import {
+  buildExchangePostBody,
+  existingPositionIsCross,
+  firstOrderWireError,
+  formatHlExchangeError,
+  hlBuilderOrderField,
+  isBuilderFeeOrderError,
+  isMissingApiWalletError,
+  orderTypeToWire,
+} from "@/lib/hyperliquid-order-wire";
 
 type HlWalletAuthStep = "ok" | "user_cancelled" | "failed";
 
@@ -38,6 +31,7 @@ const BUILDER_FEE_STORAGE_KEY = "hyperliquid_builder_fee_approved";
 
 /** In-memory only — cleared when HL trading session storage is cleared for an address. */
 const referralSetForSession = new Set<string>();
+const agentOnL1Cache = new Map<string, { ok: boolean; until: number }>();
 
 // Get server-synced timestamp to avoid browser clock issues
 // The Replit preview can have significant clock drift compared to exchange servers
@@ -172,18 +166,24 @@ export function clearHyperliquidAgentOnly(walletAddress: string): void {
   } catch {
     /* ignore */
   }
+  for (const key of [...agentOnL1Cache.keys()]) {
+    if (key.startsWith(`${walletAddress.toLowerCase()}:`)) agentOnL1Cache.delete(key);
+  }
 }
 
 /** Clear delegated trading agent + local builder-fee flag (call on wallet disconnect). */
 export function clearHyperliquidTradingSession(walletAddress: string): void {
+  const addr = walletAddress.toLowerCase();
   try {
-    const addr = walletAddress.toLowerCase();
     localStorage.removeItem(`${AGENT_STORAGE_KEY}_${addr}`);
     localStorage.removeItem(builderFeeApprovedKey(walletAddress));
   } catch {
     /* ignore */
   }
-  referralSetForSession.delete(walletAddress.toLowerCase());
+  referralSetForSession.delete(addr);
+  for (const key of [...agentOnL1Cache.keys()]) {
+    if (key.startsWith(`${addr}:`)) agentOnL1Cache.delete(key);
+  }
 }
 
 /**
@@ -496,13 +496,32 @@ async function approveBuilderFee(signer: JsonRpcSigner): Promise<HlWalletAuthRes
   }
 }
 
+async function storedAgentIsOnL1(userAddress: string, agentAddress: string): Promise<boolean> {
+  const key = `${userAddress.toLowerCase()}:${agentAddress.toLowerCase()}`;
+  const hit = agentOnL1Cache.get(key);
+  if (hit && hit.until > Date.now()) return hit.ok;
+  try {
+    const snap = await fetchApexHlOnboardingSnapshot(userAddress, agentAddress);
+    agentOnL1Cache.set(key, { ok: snap.agentOnL1, until: Date.now() + 45_000 });
+    return snap.agentOnL1;
+  } catch (e) {
+    console.warn("[Exchange] extraAgents check failed; using stored agent", e);
+    return true;
+  }
+}
+
 export async function getOrCreateAgent(signer: JsonRpcSigner): Promise<{ privateKey: string; address: string } | null> {
   const userAddress = await signer.getAddress();
 
   const stored = getStoredAgent(userAddress);
   if (stored) {
-    console.log("Using existing agent:", stored.address);
-    return { privateKey: stored.privateKey, address: stored.address };
+    const onL1 = await storedAgentIsOnL1(userAddress, stored.address);
+    if (onL1) {
+      console.log("Using existing agent:", stored.address);
+      return { privateKey: stored.privateKey, address: stored.address };
+    }
+    console.warn("[Exchange] Stored agent is not on L1 — re-authorizing");
+    clearHyperliquidAgentOnly(userAddress);
   }
 
   // Lazy creation (e.g. deep link) — still one-time wallet prompts, bundled here
@@ -846,13 +865,6 @@ function formatPrice(price: number, coin: string): string {
   return floatToWire(price);
 }
 
-function orderTypeToWire(orderType: "market" | "limit"): { limit: { tif: string } } {
-  if (orderType === "market") {
-    return { limit: { tif: "Ioc" } };
-  }
-  return { limit: { tif: "Gtc" } };
-}
-
 // Sign L1 action using agent key (not browser wallet)
 // The agent key can sign with chainId 1337 which the venue requires
 async function signL1ActionWithAgent(
@@ -882,6 +894,60 @@ async function signL1ActionWithAgent(
   return signature;
 }
 
+async function signAndPostL1(
+  agentPrivateKey: string,
+  action: Record<string, unknown>,
+): Promise<unknown> {
+  const nonce = getUniqueNonce();
+  const signature = await signL1ActionWithAgent(agentPrivateKey, action, nonce);
+  const payload = buildExchangePostBody(action, nonce, signature);
+  const response = await fetch(EXCHANGE_API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return await response.json();
+}
+
+function forgetLocalBuilderApproval(userAddress: string): void {
+  try {
+    localStorage.removeItem(builderFeeApprovedKey(userAddress));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function postOrderActionWithRetries(
+  signer: JsonRpcSigner,
+  signerAddress: string,
+  agent: { privateKey: string; address: string },
+  action: Record<string, unknown>,
+): Promise<unknown> {
+  let result = await signAndPostL1(agent.privateKey, action);
+  let err = firstOrderWireError((result as { response?: { data?: { statuses?: unknown } } })?.response?.data?.statuses)
+    || ((result as { status?: string }).status !== "ok" ? formatHlExchangeError(result) : "");
+
+  if (action.builder && isBuilderFeeOrderError(err)) {
+    console.warn("[Exchange] Builder rejected — retrying without builder fee", err);
+    forgetLocalBuilderApproval(signerAddress);
+    delete action.builder;
+    result = await signAndPostL1(agent.privateKey, action);
+    err = firstOrderWireError((result as { response?: { data?: { statuses?: unknown } } })?.response?.data?.statuses)
+      || ((result as { status?: string }).status !== "ok" ? formatHlExchangeError(result) : "");
+  }
+
+  if (isMissingApiWalletError(err)) {
+    console.warn("[Exchange] API wallet missing — re-authorizing agent", err);
+    clearHyperliquidAgentOnly(signerAddress);
+    const next = await getOrCreateAgent(signer);
+    if (next) {
+      result = await signAndPostL1(next.privateKey, action);
+    }
+  }
+
+  return result;
+}
+
 // Attempt to register the platform referral code for a new user.
 // Silently no-ops if already done this session, or if no referral code is set.
 export async function trySetReferrer(signer: JsonRpcSigner): Promise<void> {
@@ -891,14 +957,8 @@ export async function trySetReferrer(signer: JsonRpcSigner): Promise<void> {
     if (referralSetForSession.has(address)) return;
     const agent = getStoredAgent(address);
     if (!agent) return;
-    const nonce = getUniqueNonce();
     const action = { type: "setReferrer", code: PLATFORM_REFERRAL_CODE };
-    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
-    await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, nonce, signature, vaultAddress: null }),
-    });
+    await signAndPostL1(agent.privateKey, action);
     referralSetForSession.add(address);
   } catch {
     // Referral is best-effort — never block order placement.
@@ -977,10 +1037,6 @@ export async function placeOrder(
       t: orderTypeToWire(order.orderType),
     };
     console.log("Order wire:", orderWire, { szDecimals, rawSize: order.size });
-    
-    // Generate nonce right before signing to ensure freshness
-    const nonce = getUniqueNonce();
-    console.log("Using nonce:", nonce);
 
     const action: Record<string, any> = {
       type: "order",
@@ -989,36 +1045,24 @@ export async function placeOrder(
     };
 
     if (shouldAttachBuilderToOrders(signerAddress)) {
-      action.builder = { b: BUILDER_ADDRESS, f: HL_BUILDER_FEE_F };
+      action.builder = hlBuilderOrderField();
     }
 
-    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
-
-    const payload = {
-      action,
-      nonce,
-      signature,
-      vaultAddress: null,
+    const result = (await postOrderActionWithRetries(signer, signerAddress, agent, action)) as {
+      status?: string;
+      response?: { data?: { statuses?: any[] } };
+      error?: string;
     };
-
-    console.log("Sending order to exchange:", JSON.stringify(payload));
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
     console.log("Exchange response:", result);
 
     if (result.status === "ok") {
       const statuses = result.response?.data?.statuses || [];
       const filled = statuses.find((s: any) => s.filled);
       const resting = statuses.find((s: any) => s.resting);
-      const error = statuses.find((s: any) => s.error);
+      const error = firstOrderWireError(statuses);
       
       if (error) {
-        return { success: false, error: error.error };
+        return { success: false, error };
       }
       
       return {
@@ -1032,7 +1076,7 @@ export async function placeOrder(
 
     return { 
       success: false, 
-      error: result.response?.data || result.error || JSON.stringify(result) 
+      error: formatHlExchangeError(result),
     };
   } catch (error: any) {
     console.error("Place order error:", error);
@@ -1057,8 +1101,6 @@ export async function cancelOrder(
       return { success: false, error: `Unknown asset: ${coin}` };
     }
 
-    const nonce = getUniqueNonce();
-    
     const action = {
       type: "cancel",
       cancels: [{
@@ -1067,37 +1109,24 @@ export async function cancelOrder(
       }],
     };
 
-    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
-
-    const payload = {
-      action,
-      nonce,
-      signature,
-      vaultAddress: null,
+    const result = (await signAndPostL1(agent.privateKey, action)) as {
+      status?: string;
+      response?: { data?: { statuses?: unknown } } | string;
+      error?: string;
     };
-
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
     console.log("[HL cancel] request action.cancels:", JSON.stringify(action.cancels));
     console.log("[HL cancel] full response:", JSON.stringify(result));
 
     if (result.status !== "ok") {
       return {
         success: false,
-        error:
-          typeof result.response === "string"
-            ? result.response
-            : result.response?.data || result.error || JSON.stringify(result),
+        error: formatHlExchangeError(result),
       };
     }
 
     // API returns status "ok" even when a cancel fails — real outcome is in data.statuses.
-    const statuses = result.response?.data?.statuses;
+    const statuses =
+      result.response && typeof result.response === "object" ? result.response.data?.statuses : undefined;
     if (Array.isArray(statuses) && statuses.length > 0) {
       for (let i = 0; i < statuses.length; i++) {
         const st = statuses[i];
@@ -1184,8 +1213,6 @@ export async function placeTrailingStopMarketOrder(
     const SLIPPAGE = 0.05;
     const limitPrice = order.isBuy ? mid * (1 + SLIPPAGE) : mid * (1 - SLIPPAGE);
 
-    const nonce = getUniqueNonce();
-
     const szDecimals = getAssetMeta(order.coin).szDecimals;
     const orderWire: Record<string, unknown> = {
       a: assetIndex,
@@ -1209,19 +1236,14 @@ export async function placeTrailingStopMarketOrder(
       grouping: "positionTpsl",
     };
     if (shouldAttachBuilderToOrders(signerAddress)) {
-      action.builder = { b: BUILDER_ADDRESS, f: HL_BUILDER_FEE_F };
+      action.builder = hlBuilderOrderField();
     }
 
-    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
-    const payload = { action, nonce, signature, vaultAddress: null };
-
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
+    const result = (await postOrderActionWithRetries(signer, signerAddress, agent, action)) as {
+      status?: string;
+      response?: { data?: { statuses?: unknown } };
+      error?: string;
+    };
     console.log("[placeTrailingStopMarketOrder] response:", JSON.stringify(result));
 
     if (result.status === "ok") {
@@ -1240,7 +1262,7 @@ export async function placeTrailingStopMarketOrder(
 
     return {
       success: false,
-      error: result.response?.data || result.error || JSON.stringify(result),
+      error: formatHlExchangeError(result),
     };
   } catch (error: any) {
     console.error("Place trailing stop error:", error);
@@ -1284,8 +1306,6 @@ export async function placeTriggerOrder(
       return { success: false, error: `Unknown asset: ${order.coin}` };
     }
 
-    const nonce = getUniqueNonce();
-    
     const tpsl = order.isStopLoss ? "sl" : "tp";
     // For trigger market orders, the limit price acts as a "worst acceptable fill" guard.
     // Sell orders (close long): set limit below trigger so the order fills even if the
@@ -1321,30 +1341,14 @@ export async function placeTriggerOrder(
       grouping: order.reduceOnly !== false ? "positionTpsl" : "na",
     };
     if (shouldAttachBuilderToOrders(signerAddress)) {
-      action.builder = { b: BUILDER_ADDRESS, f: HL_BUILDER_FEE_F };
+      action.builder = hlBuilderOrderField();
     }
 
-    const signature = await signL1ActionWithAgent(
-      agent.privateKey,
-      action,
-      nonce,
-      null
-    );
-
-    const payload = {
-      action,
-      nonce,
-      signature,
-      vaultAddress: null,
+    const result = (await postOrderActionWithRetries(signer, signerAddress, agent, action)) as {
+      status?: string;
+      response?: { data?: { statuses?: unknown } };
+      error?: string;
     };
-
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
     console.log(`[placeTriggerOrder] ${tpsl.toUpperCase()} response:`, JSON.stringify(result));
 
     if (result.status === "ok") {
@@ -1368,7 +1372,7 @@ export async function placeTriggerOrder(
 
     return { 
       success: false, 
-      error: result.response?.data || result.error || JSON.stringify(result) 
+      error: formatHlExchangeError(result),
     };
   } catch (error: any) {
     console.error("Place trigger order error:", error);
@@ -1811,8 +1815,6 @@ export async function setLeverage(
       return { success: false, error: `Unknown asset: ${coin}` };
     }
 
-    const nonce = getUniqueNonce();
-    
     const action = {
       type: "updateLeverage",
       asset: assetIndex,
@@ -1820,28 +1822,13 @@ export async function setLeverage(
       leverage,
     };
 
-    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
-
-    const payload = {
-      action,
-      nonce,
-      signature,
-      vaultAddress: null,
-    };
-
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
+    const result = (await signAndPostL1(agent.privateKey, action)) as { status?: string };
 
     if (result.status === "ok") {
       return { success: true };
     }
 
-    return { success: false, error: result.response?.data || "Failed to set leverage" };
+    return { success: false, error: formatHlExchangeError(result) };
   } catch (error: any) {
     console.error("Set leverage error:", error);
     return { success: false, error: error.message || "Failed to set leverage" };
