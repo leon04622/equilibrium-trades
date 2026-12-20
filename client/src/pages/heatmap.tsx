@@ -142,6 +142,13 @@ function HeatmapContent() {
               <div className="flex items-start gap-2">
                 <div className="h-4 w-6 rounded-sm bg-green-500/40 mt-0.5 shrink-0" />
                 <div>
+                  <p className="font-medium">COB column</p>
+                  <p className="text-muted-foreground">Live resting book on the right — green bids, red offers, bar width = size</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <div className="h-4 w-6 rounded-sm bg-green-500/40 mt-0.5 shrink-0" />
+                <div>
                   <p className="font-medium">SVP column</p>
                   <p className="text-muted-foreground">Session volume at each price (green buy / red sell)</p>
                 </div>

@@ -356,7 +356,7 @@ export async function getOrderBook(coin: string): Promise<HyperliquidOrderBook |
     const response = await fetch(HYPERLIQUID_API_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "l2Book", coin }),
+        body: JSON.stringify({ type: "l2Book", coin, nLevels: 100 }),
     });
     
     if (!response.ok) {

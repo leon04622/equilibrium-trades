@@ -71,6 +71,8 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     largeOrders,
     recentTrades,
     midPrice: feedMidPrice,
+    liveBids,
+    liveAsks,
   } = useBookmapFeed({
     coin,
     rangePct: zoomToRange(zoom[0]),
@@ -93,13 +95,20 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
 
   const { data: orderBook } = useQuery<{ coin: string; levels: OrderBookLevel[][] }>({
     queryKey: ["/api/hyperliquid/orderbook", coin],
-    refetchInterval: 1000,
+    refetchInterval: 1500,
+    enabled: liveBids.length === 0 && liveAsks.length === 0,
   });
 
   const currentTicker = tickers.find((t) => t.coin === coin);
   const tickerPrice = currentTicker ? parseFloat(currentTicker.markPx) : 0;
-  const bids = orderBook?.levels?.[0] || [];
-  const asks = orderBook?.levels?.[1] || [];
+  const bids: OrderBookLevel[] =
+    liveBids.length > 0
+      ? liveBids.map((l) => ({ px: String(l.price), sz: String(l.size), n: 1 }))
+      : orderBook?.levels?.[0] || [];
+  const asks: OrderBookLevel[] =
+    liveAsks.length > 0
+      ? liveAsks.map((l) => ({ px: String(l.price), sz: String(l.size), n: 1 }))
+      : orderBook?.levels?.[1] || [];
 
   useEffect(() => {
     setHistoryFrames([]);
@@ -230,20 +239,24 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       ctx.globalAlpha = 1;
     }
 
-    // Current order book (COB) — resting depth at right of heat
-    const cobX = heatEnd;
-    const cobW = BOOKMAP_PAD.cob - 2;
+    // Current order book (COB) — Bookmap-style histogram at the right of heat
+    const cobX = heatEnd + 1;
+    const cobW = BOOKMAP_PAD.cob - 4;
+    const plotH = height - BOOKMAP_PAD.top - BOOKMAP_PAD.bottom;
+    const cobH = Math.max(2, plotH / Math.max(1, rows) - 0.4);
     let cobMax = 0;
     for (const bid of bids) cobMax = Math.max(cobMax, parseFloat(bid.sz) || 0);
     for (const ask of asks) cobMax = Math.max(cobMax, parseFloat(ask.sz) || 0);
+    ctx.fillStyle = "rgba(255,255,255,0.04)";
+    ctx.fillRect(cobX, BOOKMAP_PAD.top, cobW, plotH);
     for (const ask of asks) {
       const px = parseFloat(ask.px);
       const sz = parseFloat(ask.sz);
       if (px < meta.minPrice || px > meta.maxPrice) continue;
       const y = priceToY(px, meta, height);
       const barW = cobMax > 0 ? (sz / cobMax) * cobW : 0;
-      ctx.fillStyle = "rgba(255, 70, 70, 0.65)";
-      ctx.fillRect(cobX, y - 1, barW, 2);
+      ctx.fillStyle = "rgba(255, 70, 70, 0.78)";
+      ctx.fillRect(cobX, y - cobH / 2, barW, cobH);
     }
     for (const bid of bids) {
       const px = parseFloat(bid.px);
@@ -251,8 +264,8 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       if (px < meta.minPrice || px > meta.maxPrice) continue;
       const y = priceToY(px, meta, height);
       const barW = cobMax > 0 ? (sz / cobMax) * cobW : 0;
-      ctx.fillStyle = "rgba(0, 200, 83, 0.65)";
-      ctx.fillRect(cobX, y - 1, barW, 2);
+      ctx.fillStyle = "rgba(0, 200, 83, 0.78)";
+      ctx.fillRect(cobX, y - cobH / 2, barW, cobH);
     }
 
     // SVP — session volume profile (green right / red left from axis)

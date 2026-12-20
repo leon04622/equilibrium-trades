@@ -27,7 +27,38 @@ export type HeatmapTrade = {
   timestamp: number;
 };
 
-const PRICE_BINS = 60;
+export const PRICE_BINS = 80;
+
+export type StickyPriceWindow = {
+  minPrice: number;
+  maxPrice: number;
+};
+
+/** Keep the Y axis still like Bookmap until mid walks near the edge or zoom changes. */
+export function stickyPriceWindow(
+  midPrice: number,
+  rangePct: number,
+  prev: StickyPriceWindow | null,
+): StickyPriceWindow {
+  const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
+  const desiredMin = midPrice * (1 - clampedRange);
+  const desiredMax = midPrice * (1 + clampedRange);
+  if (!prev) return { minPrice: desiredMin, maxPrice: desiredMax };
+
+  const prevSpan = prev.maxPrice - prev.minPrice;
+  const desiredSpan = desiredMax - desiredMin;
+  if (prevSpan <= 0 || Math.abs(prevSpan - desiredSpan) / desiredSpan > 0.12) {
+    return { minPrice: desiredMin, maxPrice: desiredMax };
+  }
+
+  const innerLow = prev.minPrice + prevSpan * 0.22;
+  const innerHigh = prev.maxPrice - prevSpan * 0.22;
+  if (midPrice >= innerLow && midPrice <= innerHigh) {
+    return prev;
+  }
+
+  return { minPrice: desiredMin, maxPrice: desiredMax };
+}
 
 export function parseOrderBookLevels(
   levels: unknown,
@@ -56,10 +87,11 @@ function midFromSnapshot(snapshot: OrderBookSnapshot): number {
   return bestBid || bestAsk || 0;
 }
 
-/** Fixed price grid anchored to latest mid (Bookmap-style stable Y axis). */
+/** Fixed price grid with a sticky window so historical heat does not jump. */
 export function buildHeatmapFromSnapshots(
   snapshots: OrderBookSnapshot[],
   rangePct: number = 0.012,
+  sticky: StickyPriceWindow | null = null,
 ): { heatmap: HeatmapCell[][]; meta: HeatmapGridMeta | null } {
   if (snapshots.length === 0) return { heatmap: [], meta: null };
 
@@ -67,9 +99,9 @@ export function buildHeatmapFromSnapshots(
   const midPrice = midFromSnapshot(latest);
   if (midPrice <= 0) return { heatmap: [], meta: null };
 
-  const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
-  const minPrice = midPrice * (1 - clampedRange);
-  const maxPrice = midPrice * (1 + clampedRange);
+  const window = stickyPriceWindow(midPrice, rangePct, sticky);
+  const minPrice = window.minPrice;
+  const maxPrice = window.maxPrice;
   const binSize = (maxPrice - minPrice) / PRICE_BINS;
 
   const meta: HeatmapGridMeta = {
