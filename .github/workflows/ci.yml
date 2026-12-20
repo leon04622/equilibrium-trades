@@ -8,7 +8,8 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04; Playwright 1.58 has no chromium package for that image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
