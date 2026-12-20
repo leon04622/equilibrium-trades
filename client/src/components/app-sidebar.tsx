@@ -9,6 +9,7 @@ import {
   CreditCard,
   TrendingUp,
   Flame,
+  Radar,
   Wallet,
   Play,
   CandlestickChart,
@@ -77,6 +78,13 @@ const toolsNavItems = [
     icon: Zap,
     badge: "AI",
     badgeVariant: "secondary" as const,
+  },
+  {
+    title: "Liquidity Radar",
+    url: "/liquidity",
+    icon: Radar,
+    badge: "Live",
+    badgeVariant: "outline" as const,
   },
   {
     title: "Heatmap",

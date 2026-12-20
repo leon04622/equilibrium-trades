@@ -15,6 +15,7 @@ import {
   getSpotAtIndexDisplayMap,
 } from "./hyperliquid";
 import { getBinanceUsdtCandleFeed } from "./binance-usdt-candles";
+import { getLiquidityRadar, scanLiquidityRadar } from "./liquidity-radar";
 import { scanForSignals, getSMAStatus } from "./sma-detection";
 import {
   scanForEducationalPatterns,
@@ -1360,6 +1361,30 @@ export async function registerRoutes(
   });
 
   // Get order book for a coin
+  app.get("/api/liquidity-radar", async (req: Request, res: Response) => {
+    try {
+      const coin = String(req.query.coin || "BTC").toUpperCase();
+      if (!/^[A-Z0-9]{2,15}$/.test(coin)) {
+        return res.status(400).json({ error: "Invalid coin" });
+      }
+      const payload = await getLiquidityRadar(coin);
+      res.json(payload);
+    } catch (error) {
+      console.error("GET /api/liquidity-radar:", error);
+      res.status(502).json({ error: "Liquidity radar unavailable" });
+    }
+  });
+
+  app.get("/api/liquidity-radar/scan", async (_req: Request, res: Response) => {
+    try {
+      const rows = await scanLiquidityRadar();
+      res.json({ updatedAt: Date.now(), markets: rows });
+    } catch (error) {
+      console.error("GET /api/liquidity-radar/scan:", error);
+      res.status(502).json({ error: "Liquidity radar scan unavailable" });
+    }
+  });
+
   app.get("/api/hyperliquid/orderbook/:coin", async (req: Request, res: Response) => {
     try {
       const orderBook = await getOrderBook(req.params.coin);
