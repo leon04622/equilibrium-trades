@@ -433,7 +433,25 @@ export function detectTextbookPatterns(
     add("double_top", fitDouble(slice, pivots, true, tick));
     add("double_bottom", fitDouble(slice, pivots, false, tick));
   }
-  return out;
+  return dropCoilWedges(out);
+}
+
+/** A rising coil after a bull pole is the flag, not a short rising wedge. */
+function dropCoilWedges(patterns: DetectedPattern[]): DetectedPattern[] {
+  const flags = patterns.filter((p) => p.name === "bull_flag" || p.name === "bear_flag");
+  if (!flags.length) return patterns;
+  return patterns.filter((p) => {
+    if (p.name !== "rising_wedge" && p.name !== "falling_wedge") return true;
+    const start = p.sketch?.lines[0]?.a.time;
+    if (start == null) return true;
+    return !flags.some((flag) => {
+      const pole = flag.sketch?.lines.find((line) => line.role === "pole");
+      if (!pole) return false;
+      const coilOfBull = flag.name === "bull_flag" && p.name === "rising_wedge";
+      const coilOfBear = flag.name === "bear_flag" && p.name === "falling_wedge";
+      return (coilOfBull || coilOfBear) && start >= pole.b.time;
+    });
+  });
 }
 
 /** Secondary detectors may improve confidence, never supply unverified lines,

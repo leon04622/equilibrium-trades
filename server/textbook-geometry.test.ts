@@ -161,6 +161,32 @@ describe("right-edge flag", () => {
     expect(found?.stopLoss).toBeLessThan(46550);
     expect(found?.takeProfit).toBeGreaterThan(found!.entryPrice);
     expect(found?.sketch?.label).toMatch(/Bull flag/i);
+    expect(detectTextbookPatterns(rows, "5m", rows.at(-1)!.t + 60_000).map((p) => p.name))
+      .not.toContain("rising_wedge");
+  });
+
+  it("does not feature a 1m rising wedge on the coil of a bull flag", async () => {
+    const t0 = 1_766_233_800_000;
+    const bar = (i: number, o: number, h: number, l: number, c: number) => ({
+      t: t0 + i * 60_000, o: String(o), h: String(h), l: String(l), c: String(c), v: "1",
+    });
+    const quiet = Array.from({ length: 80 }, (_, i) => bar(i, 46490, 46540, 46450, 46510));
+    const impulse = [
+      bar(80, 46510, 46563, 46470, 46551),
+      bar(81, 46551, 47405, 46538, 47361),
+    ];
+    const coil = Array.from({ length: 24 }, (_, i) => {
+      const base = 47080 + i * 9;
+      return bar(82 + i, base, base + 40, base - 20, base + 18);
+    });
+    const candles = [...quiet, ...impulse, ...coil];
+    const names = detectTextbookPatterns(candles, "1m", candles.at(-1)!.t + 1_000).map((p) => p.name);
+    expect(names).toContain("bull_flag");
+    expect(names).not.toContain("rising_wedge");
+    const featured = (await analyzeEducationalUniversal("BTC", "1m", candles))
+      .sort((a, b) => a.patternName.localeCompare(b.patternName));
+    expect(featured.some((s) => /Bull Flag/i.test(s.patternName))).toBe(true);
+    expect(featured.some((s) => /Rising Wedge/i.test(s.patternName))).toBe(false);
   });
 
   it.each(Object.entries(intervals))("waits for an actual %s close, not a live print or wick", (tf, minutes) => {
