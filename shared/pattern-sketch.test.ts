@@ -84,6 +84,26 @@ describe("pickFeaturedChartSignals", () => {
     expect(picked[0]?.patternName).toBe("Bull Flag");
   });
 
+  it("keeps a bull flag instead of a symmetrical triangle on the same coil", () => {
+    const picked = pickFeaturedChartSignals([
+      {
+        sma21: 47189,
+        sma200: 46590,
+        bias: "bullish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Symmetrical Triangle",
+      },
+      {
+        sma21: 47189,
+        sma200: 46590,
+        bias: "bullish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bull Flag",
+      },
+    ]);
+    expect(picked[0]?.patternName).toBe("Bull Flag");
+  });
+
   it("keeps a bear flag when 21 is below 200", () => {
     const picked = pickFeaturedChartSignals([
       {

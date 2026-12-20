@@ -433,23 +433,22 @@ export function detectTextbookPatterns(
     add("double_top", fitDouble(slice, pivots, true, tick));
     add("double_bottom", fitDouble(slice, pivots, false, tick));
   }
-  return dropCoilWedges(out);
+  return dropCoilAfterPole(out);
 }
 
-/** A rising coil after a bull pole is the flag, not a short rising wedge. */
-function dropCoilWedges(patterns: DetectedPattern[]): DetectedPattern[] {
+/** The coil after a pole is the flag/pennant, not a wedge or triangle with a
+ * pattern-height target. Those sketches steal the overlay on 1m. */
+function dropCoilAfterPole(patterns: DetectedPattern[]): DetectedPattern[] {
   const flags = patterns.filter((p) => p.name === "bull_flag" || p.name === "bear_flag");
   if (!flags.length) return patterns;
   return patterns.filter((p) => {
-    if (p.name !== "rising_wedge" && p.name !== "falling_wedge") return true;
+    if (!/wedge|triangle/.test(p.name)) return true;
     const start = p.sketch?.lines[0]?.a.time;
     if (start == null) return true;
     return !flags.some((flag) => {
       const pole = flag.sketch?.lines.find((line) => line.role === "pole");
       if (!pole) return false;
-      const coilOfBull = flag.name === "bull_flag" && p.name === "rising_wedge";
-      const coilOfBear = flag.name === "bear_flag" && p.name === "falling_wedge";
-      return (coilOfBull || coilOfBear) && start >= pole.b.time;
+      return start >= pole.b.time;
     });
   });
 }

@@ -236,16 +236,23 @@ export function flagGeometry(
   const t1 = tAt(coil, coil.length - 1);
   const left = Math.ceil(body.length * 0.4);
   const right = body.length - left;
+  const sideChange = (upper: boolean) => {
+    const side = upper ? "high" : "low";
+    const first = extremeBar(body.slice(0, left), side)!;
+    const last = extremeBar(body.slice(right), side)!;
+    return last.price - first.price;
+  };
+  const pennant = bullish
+    ? sideChange(true) < -width * 0.04 && sideChange(false) > width * 0.04
+    : sideChange(true) < -width * 0.04 && sideChange(false) > width * 0.04;
   const rail = (upper: boolean): PatternSketchLine => {
     const side = upper ? "high" : "low";
     const sign = upper ? 1 : -1;
     const first = extremeBar(body.slice(0, left), side)!;
     const last = extremeBar(body.slice(right), side)!;
     const change = last.price - first.price;
-    // Use actual touch indices for slope, then shift the line out just enough
-    // to contain all closes and all but isolated wick probes across the coil.
-    const flat = upper === bullish && sign * change >= -width * 0.22;
-    const slope = flat ? 0 : change / (right + last.idx - first.idx);
+    const flat = !pennant && upper === bullish && sign * change >= -width * 0.22;
+    const slope = flat ? 0 : change / Math.max(1, right + last.idx - first.idx);
     const intercepts = body.map((c, i) => sign * (Number(upper ? c.h : c.l) - slope * (i + 1)));
     intercepts.sort((a, b) => b - a);
     const intercept = sign * Math.max(
@@ -275,7 +282,9 @@ export function flagGeometry(
   for (const { upper, lower } of candidates) {
     const opening = upper.a.price - lower.a.price;
     const closing = upper.b.price - lower.b.price;
-    if (opening < width * 0.42 || opening > width * 1.45 || closing < typical * 0.45 || closing > opening * 1.35) continue;
+    // A bull pennant may close almost to a point. Reject only an expanding coil
+    // or a negative/crossed channel. TP is still one pole height from the trigger.
+    if (opening < width * 0.35 || opening > width * 1.55 || closing < 0 || closing > opening * 1.08) continue;
     const trigger = bullish ? upper.b : lower.b;
     const entry = trigger.price;
     const takeProfit = entry + (bullish ? height : -height);

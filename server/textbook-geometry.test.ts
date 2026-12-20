@@ -108,7 +108,7 @@ describe("right-edge flag", () => {
     const rows = gatherMultiPatternCandidates(candles, "5m").rows;
     const pole = rows.find(({ p }) => p.name === "bull_flag")?.p.sketch?.lines[0];
     expect(pole?.a.time).toBe(candles[first.length]!.t / 1000);
-    expect(rows.some(({ p }) => p.name === "ascending_triangle")).toBe(true);
+    expect(rows.some(({ p }) => p.name === "bull_flag")).toBe(true);
   });
 
   it("does not label a three-bar coil on higher timeframes or duplicate a confirmed breakout as forming", () => {
@@ -161,8 +161,12 @@ describe("right-edge flag", () => {
     expect(found?.stopLoss).toBeLessThan(46550);
     expect(found?.takeProfit).toBeGreaterThan(found!.entryPrice);
     expect(found?.sketch?.label).toMatch(/Bull flag/i);
-    expect(detectTextbookPatterns(rows, "5m", rows.at(-1)!.t + 60_000).map((p) => p.name))
-      .not.toContain("rising_wedge");
+    const names = detectTextbookPatterns(rows, "5m", rows.at(-1)!.t + 60_000).map((p) => p.name);
+    expect(names).not.toContain("rising_wedge");
+    expect(names).not.toContain("symmetrical_triangle");
+    const poleHeight = 47405 - 46470;
+    expect(found!.takeProfit).toBeCloseTo(found!.entryPrice + poleHeight, 0);
+    expect(found!.takeProfit).toBeGreaterThan(48100);
   });
 
   it("does not feature a 1m rising wedge on the coil of a bull flag", async () => {
@@ -183,6 +187,7 @@ describe("right-edge flag", () => {
     const names = detectTextbookPatterns(candles, "1m", candles.at(-1)!.t + 1_000).map((p) => p.name);
     expect(names).toContain("bull_flag");
     expect(names).not.toContain("rising_wedge");
+    expect(names).not.toContain("symmetrical_triangle");
     const featured = (await analyzeEducationalUniversal("BTC", "1m", candles))
       .sort((a, b) => a.patternName.localeCompare(b.patternName));
     expect(featured.some((s) => /Bull Flag/i.test(s.patternName))).toBe(true);
