@@ -29,7 +29,7 @@ import {
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
-import { comparePatternPriority, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import { pickFeaturedChartSignals, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
@@ -273,10 +273,7 @@ function getPatternStatusPresentation(status: EducationalPatternSignal["patternS
   label: string;
   className: string;
 } {
-  if (status === "forming") {
-    return { label: "Forming", className: "bg-amber-500/80 text-white" };
-  }
-  if (status === "breakout_watch") {
+  if (status === "forming" || status === "breakout_watch") {
     return { label: "Awaiting close", className: "bg-amber-800 text-white" };
   }
   return { label: "Developed", className: "bg-blue-500/80 text-white" };
@@ -295,12 +292,12 @@ function listSignalsForChart(
 ): EducationalPatternSignal[] {
   if (!signals?.length) return [];
   const intervalKey = interval.trim();
-  return signals
-    .filter(
+  return pickFeaturedChartSignals(
+    signals.filter(
       (signal) =>
         sameMarketCoin(signal.coin, coin) && signal.timeframe === intervalKey,
-    )
-    .sort(comparePatternPriority);
+    ),
+  );
 }
 
 function PatternChartComponent({
@@ -1682,30 +1679,6 @@ function PatternChartComponent({
                 {activeSignal.timeframe}
               </Badge>
             </div>
-            {tfPatternSignals.length > 1 ? (
-              <div className="flex flex-wrap gap-1 mb-1.5 pointer-events-auto">
-                {tfPatternSignals.map((s) => {
-                  const st = getPatternStatusPresentation(s.patternStatus);
-                  const selected = s.id === activeSignal.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={cn(
-                        "text-[8px] leading-none px-1.5 py-0.5 rounded border",
-                        selected
-                          ? "border-primary/60 bg-primary/20 text-[#e8ecf1]"
-                          : "border-[#2a3249] bg-[#151a2c] text-[#8c9ab5] hover:text-[#e8ecf1]",
-                      )}
-                      onClick={() => setSelectedSignalId(s.id)}
-                      aria-pressed={selected}
-                    >
-                      {s.patternName} · {st.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
             {/* Tradeable badge */}
               <div className={`rounded px-2 py-1 mb-2 ${activeSignal.patternStatus === "forming" ? "bg-amber-900/40 border border-amber-700/50" : activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
               <p className={`text-[10px] font-semibold ${activeSignal.patternStatus === "forming" ? "text-amber-200" : activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>

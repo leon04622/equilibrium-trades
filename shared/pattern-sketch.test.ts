@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { pickFeaturedChartSignals } from "./pattern-sketch";
+
+describe("pickFeaturedChartSignals", () => {
+  it("keeps one 1h pattern and drops a stacked counter-trend flag", () => {
+    const picked = pickFeaturedChartSignals([
+      {
+        sma21: 46790,
+        sma200: 46150,
+        bias: "bullish" as const,
+        patternStatus: "breakout_watch" as const,
+        patternName: "Falling Wedge (Bullish)",
+      },
+      {
+        sma21: 46790,
+        sma200: 46150,
+        bias: "bearish" as const,
+        patternStatus: "forming" as const,
+        patternName: "Bear Flag (Counter-Trend)",
+      },
+    ]);
+    expect(picked).toHaveLength(1);
+    expect(picked[0]?.patternName).toBe("Falling Wedge (Bullish)");
+  });
+});
