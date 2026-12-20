@@ -39,6 +39,7 @@ import {
 const HL_TP = "#0ecb81";
 const HL_SL = "#f6465d";
 const HL_ENTRY = "#22d3ee";
+const HL_ENTRY_FAINT = "rgba(34, 211, 238, 0.42)";
 const HL_LIQ = "#ff8900";
 export const ORDER_TAG_WIDTH = 116;
 const HL_GUTTER = ORDER_TAG_WIDTH;
@@ -166,6 +167,8 @@ export function ApexSovereign({
   const tpPriceTextRef = useRef<SVGTextElement | null>(null);
   const slPriceTextRef = useRef<SVGTextElement | null>(null);
   const slAccentLineRef = useRef<SVGLineElement | null>(null);
+  const pnlBundleRef = useRef<SVGGElement | null>(null);
+  const pnlTextRef = useRef<SVGTextElement | null>(null);
   const trailSyncRef = useRef({ lastMs: 0, lastSentPx: 0 });
 
   const [trailSession, setTrailSession] = useState<TrailingStopSession | null>(null);
@@ -305,11 +308,11 @@ export function ApexSovereign({
     });
     nativeEntryRef.current = series.createPriceLine({
       price: 0,
-      color: HL_ENTRY,
+      color: HL_ENTRY_FAINT,
       lineWidth: 1,
-      lineStyle: LineStyle.Solid,
+      lineStyle: LineStyle.Dotted,
       lineVisible: false,
-      axisLabelVisible: true,
+      axisLabelVisible: false,
       title: "",
     });
     nativeLiqRef.current = series.createPriceLine({
@@ -637,13 +640,15 @@ export function ApexSovereign({
     hideKind,
   ]);
 
-  /** Entry + liq: native price lines; PnL in line title (updates with mark). */
+  /** Entry + liq: dotted/faint entry like TP/SL; PnL is a quiet SVG tag, not a bright native title. */
   useLayoutEffect(() => {
     const entryPl = nativeEntryRef.current;
     const liqPl = nativeLiqRef.current;
+    const pnlBundle = pnlBundleRef.current;
     if (!position) {
-      entryPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
+      entryPl?.applyOptions({ lineVisible: false, axisLabelVisible: false, title: "" });
       liqPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
+      pnlBundle?.setAttribute("display", "none");
       return;
     }
     const entry = position.entryPrice;
@@ -656,12 +661,23 @@ export function ApexSovereign({
     entryPl?.applyOptions({
       price: entry,
       lineVisible: true,
-      lineStyle: LineStyle.Solid,
+      lineStyle: LineStyle.Dotted,
       lineWidth: 1,
-      color: HL_ENTRY,
-      axisLabelVisible: true,
-      title: `PNL ${fmtPnl(uPnl)}`,
+      color: HL_ENTRY_FAINT,
+      axisLabelVisible: false,
+      title: "",
     });
+
+    const y = priceToCoordinate(entry);
+    if (y != null && pnlBundle) {
+      pnlBundle.setAttribute("transform", `translate(0,${y})`);
+      pnlBundle.setAttribute("display", "");
+      if (pnlTextRef.current) {
+        pnlTextRef.current.textContent = `PNL ${fmtPnl(uPnl)}`;
+      }
+    } else {
+      pnlBundle?.setAttribute("display", "none");
+    }
 
     const liq = position.liquidationPrice;
     if (liq != null && liq > 0) {
@@ -677,7 +693,7 @@ export function ApexSovereign({
     } else {
       liqPl?.applyOptions({ lineVisible: false, axisLabelVisible: false });
     }
-  }, [position, box.w, currentPrice, chartLayoutTick, chartVersion]);
+  }, [position, box.w, currentPrice, chartLayoutTick, chartVersion, priceToCoordinate]);
 
   useEffect(() => {
     setTrailSession(null);
@@ -1377,6 +1393,44 @@ export function ApexSovereign({
             ) : null}
           </div>
         </foreignObject>
+      </g>
+
+      <g
+        ref={pnlBundleRef}
+        display="none"
+        style={{ pointerEvents: "none" }}
+        opacity={0.72}
+        data-testid="apex-sovereign-pnl-tag"
+      >
+        <rect
+          x={w - HL_GUTTER}
+          y={-11}
+          width={HL_GUTTER}
+          height={22}
+          rx={2}
+          fill="rgba(19, 23, 34, 0.62)"
+          stroke="rgba(255,255,255,0.06)"
+          strokeWidth={1}
+        />
+        <line
+          x1={w - HL_GUTTER}
+          y1={-11}
+          x2={w - HL_GUTTER}
+          y2={11}
+          stroke={HL_ENTRY_FAINT}
+          strokeWidth={2}
+          strokeDasharray="2 3"
+        />
+        <text
+          ref={pnlTextRef}
+          x={w - HL_GUTTER + 8}
+          y={4}
+          fill={HL_ENTRY}
+          fillOpacity={0.72}
+          fontSize={9}
+          fontWeight={600}
+          fontFamily="ui-monospace, monospace"
+        />
       </g>
     </svg>
   );

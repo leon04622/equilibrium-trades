@@ -82,3 +82,9 @@ export function comparePatternPriority(a: RankedPattern, b: RankedPattern): numb
   return trend(b) - trend(a) || stage[b.patternStatus] - stage[a.patternStatus]
     || family(b.patternName) - family(a.patternName) || a.patternName.localeCompare(b.patternName);
 }
+
+/** Chart overlay: one pattern for this coin × timeframe. Never stack a second sketch. */
+export function pickFeaturedChartSignals<T extends RankedPattern>(signals: T[]): T[] {
+  if (!signals.length) return [];
+  return [...signals].sort(comparePatternPriority).slice(0, 1);
+}
