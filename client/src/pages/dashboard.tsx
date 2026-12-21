@@ -337,21 +337,21 @@ export default function Dashboard() {
                   <span>Continuation Patterns</span>
                   <span className="text-muted-foreground">2/8</span>
                 </div>
-                <Progress value={25} className="h-2" />
+                <Progress value={25} className="h-2" aria-label="Continuation patterns progress" />
               </div>
               <div>
                 <div className="flex justify-between text-sm mb-2">
                   <span>Reversal Patterns</span>
                   <span className="text-muted-foreground">1/10</span>
                 </div>
-                <Progress value={10} className="h-2" />
+                <Progress value={10} className="h-2" aria-label="Reversal patterns progress" />
               </div>
               <div>
                 <div className="flex justify-between text-sm mb-2">
                   <span>SMA Strategy</span>
                   <span className="text-muted-foreground">1/3</span>
                 </div>
-                <Progress value={33} className="h-2" />
+                <Progress value={33} className="h-2" aria-label="SMA strategy progress" />
               </div>
               <Link to="/learn">
                 <Button variant="secondary" size="sm" className="w-full mt-2">
