@@ -4,6 +4,7 @@ import {
   buildLiquidityRadar,
   detectWalls,
   holdSqueezeThesis,
+  shouldReplaceHeldRead,
   nearbyRoundLevels,
   scorePush,
   scoreSqueeze,
@@ -180,6 +181,15 @@ describe("holdSqueezeThesis", () => {
     const first = holdSqueezeThesis("none", null, t0);
     const next = holdSqueezeThesis("short_squeeze", first, t0 + 1_000);
     expect(next.squeezeCall).toBe("short_squeeze");
+  });
+});
+
+describe("shouldReplaceHeldRead", () => {
+  it("keeps the on-screen read through opposite polls until the reverse window", () => {
+    const current = { squeezeCall: "long_squeeze" as const, headline: "Long squeeze — likely push DOWN toward 45,127.2" };
+    const incoming = { squeezeCall: "none" as const, headline: "No clean squeeze — two-sided hunt" };
+    expect(shouldReplaceHeldRead(current, incoming, 2_000)).toBe(false);
+    expect(shouldReplaceHeldRead(current, incoming, SQUEEZE_HOLD_MS)).toBe(true);
   });
 });
 

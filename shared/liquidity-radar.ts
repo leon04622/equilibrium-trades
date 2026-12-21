@@ -338,6 +338,20 @@ export function freezeHeldBriefing(
   };
 }
 
+export function shouldReplaceHeldRead(
+  current: Pick<LiquidityBriefing, "squeezeCall" | "headline">,
+  incoming: Pick<LiquidityBriefing, "squeezeCall" | "headline">,
+  heldForMs: number,
+): boolean {
+  if (incoming.squeezeCall === current.squeezeCall && incoming.headline === current.headline) return false;
+  if (current.squeezeCall === "none" && incoming.squeezeCall !== "none") return true;
+  const reversed =
+    (current.squeezeCall === "short_squeeze" && incoming.squeezeCall === "long_squeeze") ||
+    (current.squeezeCall === "long_squeeze" && incoming.squeezeCall === "short_squeeze");
+  if (reversed && heldForMs >= SQUEEZE_REVERSE_MS) return true;
+  return heldForMs >= SQUEEZE_HOLD_MS;
+}
+
 export function holdSqueezeThesis(
   rawCall: LiquidityBriefing["squeezeCall"],
   previous: SqueezeThesis | null | undefined,
