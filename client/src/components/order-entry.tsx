@@ -1,6 +1,14 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { computePretradeRisk, formatUsd } from "@shared/pretrade-risk";
@@ -86,6 +94,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const [leverage, setLeverage_] = useState(10);
   const [maxLev, setMaxLev] = useState(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pending, setPending] = useState<{ isBuy: boolean; qty: number } | null>(null);
   const [previewSide, setPreviewSide] = useState<"long" | "short">("long");
   const [demoOn, setDemoOn] = useState(() => isDemoMode());
   const [demoAccount, setDemoAccount] = useState<DemoAccount>(() => loadDemoAccount());
@@ -224,31 +233,15 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     })();
   };
 
+  const parseOptionalPx = (raw: string): number | undefined => {
+    if (!raw.trim()) return undefined;
+    const n = parseFloat(raw);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+
+  /** Validate size / price / TP-SL, then open the confirm dialog. Nothing is sent yet. */
   const handleSubmit = async (isBuy: boolean) => {
-    if (!demoOn) {
-      const ready = await ensureTradeReady();
-      if (!ready) {
-        return;
-      }
-
-      if (!signer) {
-        toast({ title: "Wallet not ready", description: "Please connect your wallet first.", variant: "destructive" });
-        return;
-      }
-
-      if (isCheckingApproval) {
-        toast({ title: "One moment", description: "Checking your account setup…" });
-        return;
-      }
-
-      if (isPreparingHyperliquidSession) {
-        toast({
-          title: "Finishing setup",
-          description: "Complete any wallet prompts for trading setup, then try again.",
-        });
-        return;
-      }
-    }
+    setPreviewSide(isBuy ? "long" : "short");
 
     let qty = getSizeNum();
     const buying = await resolveTradableUsd();
@@ -286,21 +279,61 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       }
     }
 
-    const isSpot = isSpotCoin(coin);
+    if (!isSpot) {
+      const tpslErr = tpslDirectionError(
+        isBuy,
+        getExecPrice(),
+        parseOptionalPx(takeProfit),
+        parseOptionalPx(stopLoss),
+      );
+      if (tpslErr) {
+        toast({ title: "Fix TP/SL", description: tpslErr, variant: "destructive" });
+        return;
+      }
+    }
+    setPending({ isBuy, qty });
+  };
+
+  const executeFill = async () => {
+    if (!pending) return;
+    const isBuy = pending.isBuy;
+    const qty = pending.qty;
+
+    if (!demoOn) {
+      const ready = await ensureTradeReady();
+      if (!ready) return;
+
+      if (!signer) {
+        toast({ title: "Wallet not ready", description: "Please connect your wallet first.", variant: "destructive" });
+        return;
+      }
+
+      if (isCheckingApproval) {
+        toast({ title: "One moment", description: "Checking your account setup…" });
+        return;
+      }
+
+      if (isPreparingHyperliquidSession) {
+        toast({
+          title: "Finishing setup",
+          description: "Complete any wallet prompts for trading setup, then try again.",
+        });
+        return;
+      }
+    }
+
+    const fillPrice = getExecPrice();
+    const tpUse = !isSpot ? parseOptionalPx(takeProfit) : undefined;
+    const slUse = !isSpot ? parseOptionalPx(stopLoss) : undefined;
+    const tpslErr = !isSpot ? tpslDirectionError(isBuy, fillPrice, tpUse, slUse) : "";
+    if (tpslErr) {
+      toast({ title: "Fix TP/SL", description: tpslErr, variant: "destructive" });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       if (demoOn) {
-        const fillPrice = getExecPrice();
-        const tp = takeProfit ? parseFloat(takeProfit) : undefined;
-        const sl = stopLoss ? parseFloat(stopLoss) : undefined;
-        let tpUse = tp != null && Number.isFinite(tp) ? tp : undefined;
-        let slUse = sl != null && Number.isFinite(sl) ? sl : undefined;
-        const demoTpslErr = !isSpot ? tpslDirectionError(isBuy, fillPrice, tpUse, slUse) : "";
-        if (demoTpslErr) {
-          toast({ title: "TP/SL skipped", description: demoTpslErr, variant: "destructive" });
-          tpUse = undefined;
-          slUse = undefined;
-        }
         const placed = placeDemoTrade({
           coin,
           side: isBuy ? "long" : "short",
@@ -329,9 +362,10 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         toast({
           title: fillTitle,
           description: `${qty} ${coin} @ $${fmt(fillPrice)}${
-            tpUse || slUse ? " · TP/SL on the position" : ""
-          }. Drag green TP / red SL on the chart after fill.`,
+            tpUse || slUse ? " · TP/SL attached" : ""
+          }. Edit TP/SL in Positions, or drag the chart lines.`,
         });
+        setPending(null);
         if (walletAddr) {
           try {
             void saveTradeToJournal(walletAddr, {
@@ -398,45 +432,41 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         return;
       }
 
-      const fillPrice = result.avgPrice || getExecPrice();
+      const filledAt = result.avgPrice || fillPrice;
       const sideWord = isSpot ? (isBuy ? "Buy" : "Sell") : isBuy ? "Long" : "Short";
       const statusWord = result.status === "filled" ? "Filled" : "Placed";
       if (!onOrderSubmit) {
         toast({
           title: `${sideWord} ${statusWord}`,
           description: isSpot
-            ? `${qty} @ $${fmt(fillPrice)}`
-            : `${qty} ${coin} @ $${fmt(fillPrice)} · ${leverage}x`,
+            ? `${qty} @ $${fmt(filledAt)}`
+            : `${qty} ${coin} @ $${fmt(filledAt)} · ${leverage}x`,
         });
       }
 
       await refreshAccount();
 
-      // Place TP/SL if provided — wait for position on venue before submit (post-fill race).
-      const tp = takeProfit ? parseFloat(takeProfit) : undefined;
-      const sl = stopLoss ? parseFloat(stopLoss) : undefined;
-
-      if (tp || sl) {
-        const tpSlErr = tpslDirectionError(isBuy, fillPrice, tp, sl);
+      if (tpUse || slUse) {
+        const tpSlErr = tpslDirectionError(isBuy, filledAt, tpUse, slUse);
         if (tpSlErr) {
-          toast({ title: "TP/SL Skipped", description: tpSlErr, variant: "destructive" });
+          toast({ title: "TP/SL skipped", description: tpSlErr, variant: "destructive" });
         } else {
-          let tpslRes = await placeTPSL(coin, qty, isBuy, tp, sl, fillPrice);
-          if (!tpslRes.success && sl) {
+          let tpslRes = await placeTPSL(coin, qty, isBuy, tpUse, slUse, filledAt);
+          if (!tpslRes.success && slUse) {
             await refreshAccount();
-            tpslRes = await placeTPSL(coin, qty, isBuy, tp, sl, fillPrice);
+            tpslRes = await placeTPSL(coin, qty, isBuy, tpUse, slUse, filledAt);
           }
           if (tpslRes.success) {
             toast({
-              title: sl ? "TP/SL on Hyperliquid" : "Take profit on Hyperliquid",
-              description: `${tp ? `TP $${fmt(tp)}` : ""}${tp && sl ? "  ·  " : ""}${sl ? `SL $${fmt(sl)} resting on exchange` : ""}`,
+              title: slUse ? "TP/SL on Hyperliquid" : "Take profit on Hyperliquid",
+              description: `${tpUse ? `TP $${fmt(tpUse)}` : ""}${tpUse && slUse ? "  ·  " : ""}${slUse ? `SL $${fmt(slUse)} resting on exchange` : ""}`,
             });
           } else {
             toast({
-              title: sl ? "Stop loss NOT on exchange" : "TP/SL Failed",
+              title: slUse ? "Stop loss NOT on exchange" : "TP/SL Failed",
               description:
                 tpslRes.error ||
-                "Your position may be open without protection. Set SL on the chart or Positions tab immediately.",
+                "Your position may be open without protection. Set SL from Positions or the chart immediately.",
               variant: "destructive",
               duration: 12000,
             });
@@ -446,17 +476,15 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
 
       if (walletAddr) {
         try {
-          const slN = sl != null && Number.isFinite(sl) ? sl : undefined;
-          const tpN = tp != null && Number.isFinite(tp) ? tp : undefined;
           void saveTradeToJournal(walletAddr, {
             walletAddress: walletAddr,
             pair: pairLabel?.trim() || `${coin}/USDT`,
             coin,
             side: isBuy ? "long" : "short",
-            entryPrice: fillPrice,
+            entryPrice: filledAt,
             size: qty,
-            stopLoss: slN ?? null,
-            takeProfit: tpN ?? null,
+            stopLoss: slUse ?? null,
+            takeProfit: tpUse ?? null,
             leverage,
             patternStatusAtEntry: aiPatternStatus ?? null,
             openedAt: new Date().toISOString(),
@@ -470,13 +498,14 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       setLimitPrice("");
       setTakeProfit("");
       setStopLoss("");
+      setPending(null);
 
       onOrderSubmit?.({
         isBuy,
         side: isBuy ? "long" : "short",
         orderType,
         qty,
-        price: fillPrice,
+        price: filledAt,
         leverage,
         isSpot,
         demo: demoOn,
@@ -510,8 +539,8 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
             <p className="text-sm font-semibold">Order Entry</p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {demoOn
-                ? "Practice mode — fills locally against $10,000 demo cash. After a fill, drag the green TP and red SL on the chart."
-                : "Build the trade with size, leverage, and protective levels before sending it live."}
+                ? "Practice mode — $10,000 demo cash. Confirm before a fill. Type TP/SL here, in Positions after, or drag the chart lines."
+                : "Size, leverage, and TP/SL like Hyperliquid. Confirm Buy or Sell before anything opens."}
             </p>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -687,7 +716,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       {!isSpot && (
         <div className="space-y-1.5">
           <p className="text-[10px] text-muted-foreground">
-            Optional TP/SL before you send — or drag the green/red lines on the chart after fill.
+            Type TP/SL here before you confirm. After fill, use Positions → pencil, or drag the green/red lines.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
@@ -818,6 +847,122 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </p>
       )}
       </div>
+
+      <Dialog
+        open={pending != null}
+        onOpenChange={(open) => {
+          if (!open && !isSubmitting) setPending(null);
+        }}
+      >
+        <DialogContent className="max-w-sm" data-testid="dialog-confirm-order" hideClose={isSubmitting}>
+          <DialogHeader>
+            <DialogTitle>
+              {pending?.isBuy
+                ? isSpot ? "Confirm Buy" : "Confirm Buy / Long"
+                : isSpot ? "Confirm Sell" : "Confirm Sell / Short"}
+            </DialogTitle>
+            <DialogDescription>
+              Review the order. Nothing is sent until you confirm.
+            </DialogDescription>
+          </DialogHeader>
+          {pending && (
+            <div className="space-y-2 text-sm">
+              <Row label="Coin" value={coin} />
+              <Row label="Type" value={orderType === "market" ? "Market" : "Limit"} />
+              <Row label="Size" value={`${pending.qty} ${coin}`} />
+              <Row label="Price" value={orderType === "market" ? `Mark $${fmt(getExecPrice())}` : `$${fmt(getExecPrice())}`} />
+              {!isSpot && <Row label="Leverage" value={`${leverage}x`} />}
+              {!isSpot && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-bullish">Take Profit</span>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder="Optional"
+                      value={takeProfit}
+                      onChange={(e) => setTakeProfit(e.target.value)}
+                      className="h-9 font-mono text-right text-bullish"
+                      data-testid="confirm-input-take-profit"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-bearish">Stop Loss</span>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder="Optional"
+                      value={stopLoss}
+                      onChange={(e) => setStopLoss(e.target.value)}
+                      className="h-9 font-mono text-right text-bearish"
+                      data-testid="confirm-input-stop-loss"
+                    />
+                  </div>
+                </div>
+              )}
+              {!isSpot && tpslDirectionError(
+                pending.isBuy,
+                getExecPrice(),
+                parseOptionalPx(takeProfit),
+                parseOptionalPx(stopLoss),
+              ) ? (
+                <p className="text-[11px] text-destructive" data-testid="confirm-tpsl-error">
+                  {tpslDirectionError(
+                    pending.isBuy,
+                    getExecPrice(),
+                    parseOptionalPx(takeProfit),
+                    parseOptionalPx(stopLoss),
+                  )}
+                </p>
+              ) : null}
+            </div>
+          )}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmitting}
+              onClick={() => setPending(null)}
+              data-testid="button-cancel-order"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className={cn(
+                "font-semibold text-white",
+                pending?.isBuy ? "bg-bullish hover:bg-bullish/90" : "bg-bearish hover:bg-bearish/90",
+              )}
+              disabled={
+                isSubmitting ||
+                Boolean(
+                  pending &&
+                    !isSpot &&
+                    tpslDirectionError(
+                      pending.isBuy,
+                      getExecPrice(),
+                      parseOptionalPx(takeProfit),
+                      parseOptionalPx(stopLoss),
+                    ),
+                )
+              }
+              onClick={() => void executeFill()}
+              data-testid="button-confirm-order"
+            >
+              {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-mono font-medium tabular-nums">{value}</span>
     </div>
   );
 }
