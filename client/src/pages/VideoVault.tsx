@@ -275,6 +275,9 @@ export default function VideoVault() {
         headers.Authorization = `Bearer ${wallet}`;
       }
       const res = await fetch("/api/videos", { credentials: "include", headers });
+      if (res.status === 401 || res.status === 403) {
+        return [];
+      }
       if (!res.ok) {
         const t = await res.text();
         throw new Error(t || res.statusText || "Failed to load videos");
@@ -294,10 +297,6 @@ export default function VideoVault() {
     refetchOnWindowFocus: true,
     enabled: Boolean(address),
   });
-
-  useEffect(() => {
-    void refetchVideos();
-  }, [refetchVideos]);
 
   const items = useMemo(
     () => [...builtInWalkthroughItems(), ...mapApiToVaultItems(apiVideos)],
@@ -435,16 +434,23 @@ export default function VideoVault() {
           )}
 
           {listError ? (
-            <StatePanel
-              icon={<SearchX className="h-6 w-6" />}
-              title="Academy lessons could not be loaded"
-              description={
-                listErrorObj instanceof Error ? listErrorObj.message : "Could not load the published video library."
-              }
-              actionLabel="Try again"
-              onAction={() => void refetchVideos()}
-              contentClassName="min-h-[160px]"
-            />
+            <div className="flex flex-col gap-3 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <SearchX className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+                <div>
+                  <p className="text-sm font-medium">Academy lessons could not be loaded</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {listErrorObj instanceof Error
+                      ? listErrorObj.message
+                      : "Could not load the published video library."}{" "}
+                    Built-in walkthroughs below still play.
+                  </p>
+                </div>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void refetchVideos()}>
+                Try again
+              </Button>
+            </div>
           ) : null}
           {vaultGroups.length === 0 ? (
             <StatePanel
