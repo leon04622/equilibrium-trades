@@ -59,6 +59,24 @@ function fmt(p: number): string {
   return p.toFixed(4);
 }
 
+/** Same rules Hyperliquid uses: long TP above / SL below fill; short is the reverse. */
+function tpslDirectionError(
+  isBuy: boolean,
+  fillPrice: number,
+  tp?: number,
+  sl?: number,
+): string {
+  if (tp && Number.isFinite(tp)) {
+    if (isBuy && tp <= fillPrice) return `TP must be above fill price ($${fmt(fillPrice)}) for a Long`;
+    if (!isBuy && tp >= fillPrice) return `TP must be below fill price ($${fmt(fillPrice)}) for a Short`;
+  }
+  if (sl && Number.isFinite(sl)) {
+    if (isBuy && sl >= fillPrice) return `SL must be below fill price ($${fmt(fillPrice)}) for a Long`;
+    if (!isBuy && sl <= fillPrice) return `SL must be above fill price ($${fmt(fillPrice)}) for a Short`;
+  }
+  return "";
+}
+
 export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPatternStatus }: OrderEntryProps) {
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [size, setSize] = useState("");
@@ -275,14 +293,22 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         const fillPrice = getExecPrice();
         const tp = takeProfit ? parseFloat(takeProfit) : undefined;
         const sl = stopLoss ? parseFloat(stopLoss) : undefined;
+        let tpUse = tp != null && Number.isFinite(tp) ? tp : undefined;
+        let slUse = sl != null && Number.isFinite(sl) ? sl : undefined;
+        const demoTpslErr = !isSpot ? tpslDirectionError(isBuy, fillPrice, tpUse, slUse) : "";
+        if (demoTpslErr) {
+          toast({ title: "TP/SL skipped", description: demoTpslErr, variant: "destructive" });
+          tpUse = undefined;
+          slUse = undefined;
+        }
         const placed = placeDemoTrade({
           coin,
           side: isBuy ? "long" : "short",
           size: qty,
           price: fillPrice,
           leverage: isSpot ? 1 : leverage,
-          sl: sl != null && Number.isFinite(sl) ? sl : null,
-          tp: tp != null && Number.isFinite(tp) ? tp : null,
+          sl: slUse ?? null,
+          tp: tpUse ?? null,
         });
         if (!placed.ok) {
           toast({ title: "Demo order failed", description: placed.error, variant: "destructive" });
@@ -302,7 +328,9 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
                   : `Demo ${sideWord} filled`;
         toast({
           title: fillTitle,
-          description: `${qty} ${coin} @ $${fmt(fillPrice)} · one position per market, like Hyperliquid.`,
+          description: `${qty} ${coin} @ $${fmt(fillPrice)}${
+            tpUse || slUse ? " · TP/SL on the position" : ""
+          }. Drag green TP / red SL on the chart after fill.`,
         });
         if (walletAddr) {
           try {
@@ -313,8 +341,8 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
               side: isBuy ? "long" : "short",
               entryPrice: fillPrice,
               size: qty,
-              stopLoss: sl != null && Number.isFinite(sl) ? sl : null,
-              takeProfit: tp != null && Number.isFinite(tp) ? tp : null,
+              stopLoss: slUse ?? null,
+              takeProfit: tpUse ?? null,
               leverage: isSpot ? 1 : leverage,
               patternStatusAtEntry: aiPatternStatus ?? null,
               openedAt: new Date().toISOString(),
@@ -389,15 +417,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       const sl = stopLoss ? parseFloat(stopLoss) : undefined;
 
       if (tp || sl) {
-        let tpSlErr = "";
-        if (tp) {
-          if (isBuy && tp <= fillPrice) tpSlErr = `TP must be above fill price ($${fmt(fillPrice)}) for a Long`;
-          if (!isBuy && tp >= fillPrice) tpSlErr = `TP must be below fill price ($${fmt(fillPrice)}) for a Short`;
-        }
-        if (!tpSlErr && sl) {
-          if (isBuy && sl >= fillPrice) tpSlErr = `SL must be below fill price ($${fmt(fillPrice)}) for a Long`;
-          if (!isBuy && sl <= fillPrice) tpSlErr = `SL must be above fill price ($${fmt(fillPrice)}) for a Short`;
-        }
+        const tpSlErr = tpslDirectionError(isBuy, fillPrice, tp, sl);
         if (tpSlErr) {
           toast({ title: "TP/SL Skipped", description: tpSlErr, variant: "destructive" });
         } else {
@@ -658,66 +678,69 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
-      {/* TP / SL */}
-      {!isSpot && (
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <span className="text-[11px] text-bullish font-medium">Take Profit</span>
-            <Input
-              type="number"
-              min="0"
-              placeholder={fmt(currentPrice * 1.05)}
-              value={takeProfit}
-              onChange={e => setTakeProfit(e.target.value)}
-              className="h-9 font-mono text-right text-bullish placeholder:text-muted-foreground"
-              data-testid="input-take-profit"
-            />
-            {getSizeNum() > 0 && takeProfit && (() => {
-              const trigger = parseFloat(takeProfit);
-              if (!Number.isFinite(trigger)) return null;
-              const entry = getExecPrice();
-              const pnl = calcTpslPnlUsd(previewSide, getSizeNum(), entry, trigger);
-              return (
-                <p className={cn("text-[10px] font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
-                  {describeTpslPnlUsd(pnl, "tp")} ({previewSide})
-                </p>
-              );
-            })()}
-          </div>
-          <div className="space-y-1">
-            <span className="text-[11px] text-bearish font-medium">Stop Loss</span>
-            <Input
-              type="number"
-              min="0"
-              placeholder={fmt(currentPrice * 0.95)}
-              value={stopLoss}
-              onChange={e => setStopLoss(e.target.value)}
-              className="h-9 font-mono text-right text-bearish placeholder:text-muted-foreground"
-              data-testid="input-stop-loss"
-            />
-            {getSizeNum() > 0 && stopLoss && (() => {
-              const trigger = parseFloat(stopLoss);
-              if (!Number.isFinite(trigger)) return null;
-              const entry = getExecPrice();
-              const pnl = calcTpslPnlUsd(previewSide, getSizeNum(), entry, trigger);
-              return (
-                <p className={cn("text-[10px] font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
-                  {describeTpslPnlUsd(pnl, "sl")} ({previewSide})
-                </p>
-              );
-            })()}
-          </div>
-        </div>
-      )}
-
     </div>
 
       <div
         className="shrink-0 space-y-2 border-t bg-card p-3"
         data-testid="trade-ticket-footer"
       >
+      {!isSpot && (
+        <div className="space-y-1.5">
+          <p className="text-[10px] text-muted-foreground">
+            Optional TP/SL before you send — or drag the green/red lines on the chart after fill.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <span className="text-[11px] font-medium text-bullish">Take Profit</span>
+              <Input
+                type="number"
+                min="0"
+                placeholder={fmt(currentPrice * 1.05)}
+                value={takeProfit}
+                onChange={e => setTakeProfit(e.target.value)}
+                className="h-9 font-mono text-right text-bullish placeholder:text-muted-foreground"
+                data-testid="input-take-profit"
+              />
+              {getSizeNum() > 0 && takeProfit && (() => {
+                const trigger = parseFloat(takeProfit);
+                if (!Number.isFinite(trigger)) return null;
+                const entry = getExecPrice();
+                const pnl = calcTpslPnlUsd(previewSide, getSizeNum(), entry, trigger);
+                return (
+                  <p className={cn("text-[10px] font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
+                    {describeTpslPnlUsd(pnl, "tp")} ({previewSide})
+                  </p>
+                );
+              })()}
+            </div>
+            <div className="space-y-1">
+              <span className="text-[11px] font-medium text-bearish">Stop Loss</span>
+              <Input
+                type="number"
+                min="0"
+                placeholder={fmt(currentPrice * 0.95)}
+                value={stopLoss}
+                onChange={e => setStopLoss(e.target.value)}
+                className="h-9 font-mono text-right text-bearish placeholder:text-muted-foreground"
+                data-testid="input-stop-loss"
+              />
+              {getSizeNum() > 0 && stopLoss && (() => {
+                const trigger = parseFloat(stopLoss);
+                if (!Number.isFinite(trigger)) return null;
+                const entry = getExecPrice();
+                const pnl = calcTpslPnlUsd(previewSide, getSizeNum(), entry, trigger);
+                return (
+                  <p className={cn("text-[10px] font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
+                    {describeTpslPnlUsd(pnl, "sl")} ({previewSide})
+                  </p>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
       <div
-        className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-xs space-y-1.5"
+        className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs space-y-1"
         data-testid="pretrade-risk"
       >
         <div className="flex items-center justify-between">
