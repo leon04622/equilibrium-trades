@@ -29,7 +29,7 @@ function normalizePath(pathname: string): string {
 
 function isPublicTradingPath(pathname: string): boolean {
   const normalized = normalizePath(pathname);
-  return normalized === "/trading" || normalized === "/trade";
+  return normalized === "/trading" || normalized === "/trade" || normalized === "/demo";
 }
 
 /**

@@ -10,7 +10,8 @@ import {
 } from "@/lib/pattern-outline-from-candles";
 
 const LIVE_STROKE = "rgba(34, 211, 238, 0.94)";
-const TRADE_STROKE = "rgba(250, 204, 21, 0.95)";
+/** Taken-trade geometry stays until flatten — quieter than any forming scan. */
+const TRADE_STROKE = "rgba(250, 204, 21, 0.28)";
 
 function toPx(
   chart: IChartApi,
@@ -37,6 +38,7 @@ export function PatternAiOutline({
   orderGutter = 0,
   frozen = false,
   tone = "live",
+  hideLevels = false,
 }: {
   sketch?: PatternSketch | null;
   patternName?: string;
@@ -51,6 +53,8 @@ export function PatternAiOutline({
   /** Taken-trade geometry: never re-snap to the forming bar. */
   frozen?: boolean;
   tone?: "live" | "trade";
+  /** Skip Entry/TP/SL rails — those belong on the live position overlay. */
+  hideLevels?: boolean;
 }) {
   const [paint, setPaint] = useState(0);
   const rafRef = useRef(0);
@@ -119,10 +123,12 @@ export function PatternAiOutline({
     const list = candles ?? [];
     const nodes: ReactNode[] = [];
 
+    const quiet = dimmed || tone === "trade";
+    const skipLevels = quiet || hideLevels;
     sketch.lines.forEach((line, i) => {
       // Other patterns keep their rails, but their projected trades must not
       // put a second stop under the coil of the currently selected flag.
-      if (dimmed && line.role === "target") return;
+      if (quiet && line.role === "target") return;
       const a = toPx(chart, series, line.a, list);
       const b = toPx(chart, series, line.b, list);
       if (!a || !b) return;
@@ -174,7 +180,7 @@ export function PatternAiOutline({
 
     const w = chart.timeScale().width();
     const labelX = Math.min(w, (paneRef.current?.clientWidth || w) - orderGutter) - 8;
-    const levels = (dimmed ? [] : sketch.levels ?? []).flatMap((lvl) => {
+    const levels = (skipLevels ? [] : sketch.levels ?? []).flatMap((lvl) => {
       const y = series.priceToCoordinate(lvl.price);
       return y == null || !Number.isFinite(y) ? [] : [{ lvl, y }];
     }).sort((a, b) => a.y - b.y);
@@ -218,7 +224,7 @@ export function PatternAiOutline({
       );
     });
 
-    if (sketch.label && !dimmed) {
+    if (sketch.label && !quiet) {
       const edge = sketch.lines.find((ln) => ln.role === "channel") ?? sketch.lines[0];
       const first = edge ? toPx(chart, series, edge.a, list) : null;
       if (first) {
@@ -239,7 +245,7 @@ export function PatternAiOutline({
     }
 
     return nodes.length > 0 ? nodes : null;
-  }, [sketch, chartRef, seriesRef, paneRef, candles, layoutTick, chartReadyTick, paint, dimmed, orderGutter, stroke]);
+  }, [sketch, chartRef, seriesRef, paneRef, candles, layoutTick, chartReadyTick, paint, dimmed, hideLevels, tone, orderGutter, stroke]);
 
   if (!sketch) return null;
 
@@ -247,7 +253,8 @@ export function PatternAiOutline({
     <svg
       className={cn(
         "absolute inset-0 z-[35] overflow-visible pointer-events-none",
-        dimmed && "opacity-50",
+        tone === "trade" && "opacity-[0.42]",
+        dimmed && tone !== "trade" && "opacity-50",
       )}
       width="100%"
       height="100%"

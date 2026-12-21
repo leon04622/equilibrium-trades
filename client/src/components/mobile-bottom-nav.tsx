@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { BarChart3, TrendingUp, User, GraduationCap, Home, Shield, NotebookPen } from "lucide-react";
+import { BarChart3, TrendingUp, User, GraduationCap, Home, Shield, NotebookPen, FlaskConical } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIsMasterAdmin } from "@/hooks/use-is-master-admin";
 import { useIsAdmin } from "@/hooks/use-is-admin";
@@ -8,6 +8,7 @@ import { useWallet } from "@/lib/wallet-context";
 const baseItems = [
   { to: "/", guestTo: "/trading", icon: Home, label: "Home" },
   { to: "/trading", icon: TrendingUp, label: "Trade" },
+  { to: "/demo", icon: FlaskConical, label: "Demo" },
   { to: "/learn", icon: GraduationCap, label: "Learn" },
   { to: "/journal", icon: NotebookPen, label: "Journal" },
   { to: "/portfolio", icon: BarChart3, label: "Portfolio" },

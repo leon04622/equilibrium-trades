@@ -124,7 +124,7 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
     currentPrices,
   } = useTrading();
   const { demoOn, demoPositions, acct } = useDemoAccountState(currentPrices);
-  const displayPositions = demoOn || demoPositions.length > 0 ? [...demoPositions, ...positions] : positions;
+  const displayPositions = demoOn ? demoPositions : positions.filter((p) => !p.isDemo);
   const tradableUsd = tradableCollateralUsd({
     balance,
     withdrawable,

@@ -55,8 +55,8 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
     ...(coin && currentPrice > 0 ? { [coin]: currentPrice } : {}),
   };
   const { demoOn, acct: demoAcct, demoPositions, demoOrders } = useDemoAccountState(demoMarks);
-  const allPositions = [...demoPositions, ...positions.filter((p) => !p.isDemo)];
-  const allOrders = [...demoOrders, ...openOrders];
+  const allPositions = demoOn ? demoPositions : positions.filter((p) => !p.isDemo);
+  const allOrders = demoOn ? demoOrders : openOrders;
   const panelLive = connected || demoOn || demoPositions.length > 0;
   const { toast } = useToast();
   const [tpslDialog, setTpslDialog] = useState<TPSLDialogState>({
@@ -376,7 +376,7 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
           ))}
         </div>
         <div className="h-16 md:h-24 flex items-center justify-center text-[10px] md:text-xs text-muted-foreground">
-          Connect a wallet or turn Demo on to view positions
+          Connect a wallet or open Demo to view positions
         </div>
       </div>
     );

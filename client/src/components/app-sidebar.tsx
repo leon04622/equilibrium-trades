@@ -13,6 +13,7 @@ import {
   Wallet,
   Play,
   CandlestickChart,
+  FlaskConical,
   Shield,
   MessageCircle,
   NotebookPen,
@@ -51,6 +52,13 @@ const mainNavItems = [
     badge: "Live",
     /** Outline so it reads as a label, not a second "selected" row next to the real active item */
     badgeVariant: "outline" as const,
+  },
+  {
+    title: "Demo",
+    url: "/demo",
+    icon: FlaskConical,
+    badge: "Paper",
+    badgeVariant: "secondary" as const,
   },
   { title: "Pattern Library", url: "/patterns", icon: BookOpen },
   { title: "Candlesticks", url: "/candles", icon: CandlestickChart },
