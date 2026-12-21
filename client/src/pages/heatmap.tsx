@@ -55,7 +55,7 @@ function HeatmapContent() {
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Bookmap-style heat: sticky price axis, time that keeps walking, live depth on the right, last prints in yellow
+              Drag the price axis up/down to zoom. Drag the heat to pan. Scroll wheel zooms around the cursor. Double-click resets.
             </p>
           </div>
         </div>

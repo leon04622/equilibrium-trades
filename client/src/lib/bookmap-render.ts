@@ -22,8 +22,25 @@ export function priceToY(
 ): number {
   const plotH =
     height - BOOKMAP_PAD.top - BOOKMAP_PAD.bottom;
-  const ratio = (price - meta.minPrice) / (meta.maxPrice - meta.minPrice);
+  const span = meta.maxPrice - meta.minPrice;
+  const ratio = span > 0 ? (price - meta.minPrice) / span : 0.5;
   return BOOKMAP_PAD.top + plotH * (1 - Math.max(0, Math.min(1, ratio)));
+}
+
+export function yToPrice(
+  y: number,
+  meta: HeatmapGridMeta,
+  height: number,
+): number {
+  const plotH = height - BOOKMAP_PAD.top - BOOKMAP_PAD.bottom;
+  const t = plotH > 0 ? (y - BOOKMAP_PAD.top) / plotH : 0.5;
+  const ratio = 1 - Math.max(0, Math.min(1, t));
+  return meta.minPrice + ratio * (meta.maxPrice - meta.minPrice);
+}
+
+/** Price labels + COB + SVP — Bookmap zooms by dragging this strip. */
+export function isPriceScaleX(x: number, width: number): boolean {
+  return x >= plotRightEdge(width) - 4;
 }
 
 export function timeToX(
@@ -40,8 +57,10 @@ export function timeToX(
 
 /** Bookmap heat scale: dark blue → cyan → yellow → red */
 export function bookmapHeatColor(intensity: number): string | null {
-  if (intensity < 0.02) return null;
-  const t = Math.min(1, Math.pow(intensity, 0.4));
+  const t = Math.min(1, Math.pow(Math.max(0, intensity), 0.38));
+  if (t < 0.012) {
+    return "rgba(12, 22, 40, 0.55)";
+  }
 
   let r: number;
   let g: number;

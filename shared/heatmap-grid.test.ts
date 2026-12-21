@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHeatmapFromSnapshots,
+  panPriceWindow,
   stickyPriceWindow,
+  zoomPriceWindow,
   type OrderBookSnapshot,
 } from "./heatmap-grid";
 
@@ -34,6 +36,21 @@ describe("stickyPriceWindow", () => {
     expect(win.maxPrice - win.minPrice).toBeLessThan(4);
     expect(win.minPrice).toBeLessThan(99.4);
     expect(win.maxPrice).toBeGreaterThan(100.6);
+  });
+});
+
+describe("zoomPriceWindow", () => {
+  it("narrows around the drag anchor when zooming in", () => {
+    const next = zoomPriceWindow({ minPrice: 100, maxPrice: 110 }, 0.5, 105);
+    expect(next.maxPrice - next.minPrice).toBeCloseTo(5, 5);
+    expect(next.minPrice).toBeCloseTo(102.5, 5);
+    expect(next.maxPrice).toBeCloseTo(107.5, 5);
+  });
+
+  it("keeps the grabbed price when panning", () => {
+    const next = panPriceWindow({ minPrice: 100, maxPrice: 110 }, 2);
+    expect(next.minPrice).toBeCloseTo(102, 5);
+    expect(next.maxPrice).toBeCloseTo(112, 5);
   });
 });
 

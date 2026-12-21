@@ -27,7 +27,7 @@ export type HeatmapTrade = {
   timestamp: number;
 };
 
-export const PRICE_BINS = 80;
+export const PRICE_BINS = 120;
 
 export type StickyPriceWindow = {
   minPrice: number;
@@ -53,6 +53,61 @@ export function bookFittedWindow(
   const span = max - min;
   const pad = span * (0.04 + Math.max(0.003, Math.min(0.05, rangePct)) * 6);
   return { minPrice: min - pad, maxPrice: max + pad };
+}
+
+export function clampPriceWindow(
+  window: StickyPriceWindow,
+  midPrice: number,
+): StickyPriceWindow {
+  let { minPrice, maxPrice } = window;
+  if (!(maxPrice > minPrice)) {
+    const pad = Math.max(Math.abs(midPrice) * 0.002, 1e-8);
+    return { minPrice: midPrice - pad, maxPrice: midPrice + pad };
+  }
+  const minSpan = Math.max(Math.abs(midPrice) * 0.00025, 1e-8);
+  const maxSpan = Math.max(Math.abs(midPrice) * 0.25, minSpan * 4);
+  let span = maxPrice - minPrice;
+  const mid = (minPrice + maxPrice) / 2;
+  if (span < minSpan) {
+    minPrice = mid - minSpan / 2;
+    maxPrice = mid + minSpan / 2;
+    span = minSpan;
+  } else if (span > maxSpan) {
+    minPrice = mid - maxSpan / 2;
+    maxPrice = mid + maxSpan / 2;
+  }
+  return { minPrice, maxPrice };
+}
+
+/** Bookmap price-axis zoom: factor < 1 zooms in around the anchor. */
+export function zoomPriceWindow(
+  window: StickyPriceWindow,
+  factor: number,
+  anchorPrice: number,
+  midPrice = (window.minPrice + window.maxPrice) / 2,
+): StickyPriceWindow {
+  const span = window.maxPrice - window.minPrice;
+  const safeFactor = Math.max(0.12, Math.min(8, factor));
+  const nextSpan = span * safeFactor;
+  const t =
+    span > 0 ? (anchorPrice - window.minPrice) / span : 0.5;
+  const minPrice = anchorPrice - nextSpan * t;
+  const maxPrice = minPrice + nextSpan;
+  return clampPriceWindow({ minPrice, maxPrice }, midPrice);
+}
+
+export function panPriceWindow(
+  window: StickyPriceWindow,
+  deltaPrice: number,
+  midPrice = (window.minPrice + window.maxPrice) / 2,
+): StickyPriceWindow {
+  return clampPriceWindow(
+    {
+      minPrice: window.minPrice + deltaPrice,
+      maxPrice: window.maxPrice + deltaPrice,
+    },
+    midPrice,
+  );
 }
 
 /** Keep the Y axis still like Bookmap until mid walks near the edge or zoom changes. */
@@ -120,6 +175,7 @@ export function buildHeatmapFromSnapshots(
   snapshots: OrderBookSnapshot[],
   rangePct: number = 0.012,
   sticky: StickyPriceWindow | null = null,
+  overrideWindow?: StickyPriceWindow | null,
 ): { heatmap: HeatmapCell[][]; meta: HeatmapGridMeta | null } {
   if (snapshots.length === 0) return { heatmap: [], meta: null };
 
@@ -127,7 +183,9 @@ export function buildHeatmapFromSnapshots(
   const midPrice = midFromSnapshot(latest);
   if (midPrice <= 0) return { heatmap: [], meta: null };
 
-  const window = stickyPriceWindow(midPrice, rangePct, sticky, latest);
+  const window = overrideWindow
+    ? clampPriceWindow(overrideWindow, midPrice)
+    : stickyPriceWindow(midPrice, rangePct, sticky, latest);
   const minPrice = window.minPrice;
   const maxPrice = window.maxPrice;
   const binSize = (maxPrice - minPrice) / PRICE_BINS;
