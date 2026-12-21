@@ -21,12 +21,6 @@ import {
   parseVideosApiList,
   tutorialToPlayUrl,
 } from "@/lib/video-vault";
-import {
-  PLATFORM_WALKTHROUGHS,
-  PLATFORM_WALKTHROUGH_HEADING,
-  isPlatformWalkthroughUrl,
-  walkthroughPublicUrl,
-} from "@/lib/platform-walkthroughs";
 import type { AcademySection, TutorialVideo } from "@shared/schema";
 import ReactPlayer from "react-player";
 import { StatePanel } from "@/components/state-panel";
@@ -75,28 +69,15 @@ function vaultHeadingForVideo(v: TutorialVideo): string {
 
 function sortVaultHeadings(headings: string[]): string[] {
   const unique = [...new Set(headings)];
-  const builtIn = unique.filter((h) => h === PLATFORM_WALKTHROUGH_HEADING);
   const presetRank = (h: string) => {
     const i = PRESET_VAULT_LABELS.findIndex((p) => p.toLowerCase() === h.toLowerCase());
     return i >= 0 ? i : -1;
   };
   const presets = unique.filter((h) => presetRank(h) >= 0).sort((a, b) => presetRank(a) - presetRank(b));
   const rest = unique
-    .filter((h) => h !== PLATFORM_WALKTHROUGH_HEADING && presetRank(h) < 0)
+    .filter((h) => presetRank(h) < 0)
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-  return [...builtIn, ...presets, ...rest];
-}
-
-function builtInWalkthroughItems(): VaultItem[] {
-  return PLATFORM_WALKTHROUGHS.map((w) => ({
-    id: `walkthrough-${w.id}`,
-    title: w.title,
-    description: w.description,
-    thumbnailUrl: "",
-    videoUrl: walkthroughPublicUrl(w.file),
-    academySection: "live_sessions",
-    vaultHeading: PLATFORM_WALKTHROUGH_HEADING,
-  }));
+  return [...presets, ...rest];
 }
 
 /** Same-origin uploaded vault files: path has no file extension, so react-player's file player is skipped; native video is more reliable. */
@@ -175,7 +156,7 @@ function PlayerFrame({ url, title }: { url: string; title: string }) {
               </a>
             </Button>
           </div>
-        ) : isUploadedVaultFileUrl(playUrl) || isPlatformWalkthroughUrl(playUrl) ? (
+        ) : isUploadedVaultFileUrl(playUrl) ? (
           <video
             key={playUrl}
             className="absolute inset-0 h-full w-full bg-black object-contain"
@@ -261,7 +242,6 @@ export default function VideoVault() {
   /** Same /api/videos list as Admin Command Center; guests can browse and play while PUBLIC_BROWSE is on. */
   const {
     data: apiVideos = [],
-    isLoading: listLoading,
     isError: listError,
     error: listErrorObj,
     refetch: refetchVideos,
@@ -297,10 +277,7 @@ export default function VideoVault() {
     refetchOnWindowFocus: true,
   });
 
-  const items = useMemo(
-    () => [...builtInWalkthroughItems(), ...mapApiToVaultItems(apiVideos)],
-    [apiVideos],
-  );
+  const items = useMemo(() => mapApiToVaultItems(apiVideos), [apiVideos]);
 
   const vaultGroups = useMemo(() => {
     const map = new Map<string, VaultItem[]>();
@@ -313,10 +290,8 @@ export default function VideoVault() {
     return order.map((title) => ({
       title,
       description:
-        title === PLATFORM_WALKTHROUGH_HEADING
-          ? "Spoken tours of every main page, shipped with the app build. Sound on."
-          : VAULT_SECTION_META.find((s) => s.label === title)?.description ??
-            "Lessons published under this category in Admin Command Center.",
+        VAULT_SECTION_META.find((s) => s.label === title)?.description ??
+        "Lessons published under this category in Admin Command Center.",
       items: map.get(title)!,
     }));
   }, [items]);
@@ -337,7 +312,7 @@ export default function VideoVault() {
                   Members Vault
                 </Badge>
                 <Badge variant="outline" className="border-primary/20 bg-background/70">
-                  Premium playback and walkthroughs
+                  Premium playback
                 </Badge>
                 {isPro === true && tier != null && (
                   <Badge variant="secondary" className="capitalize">
@@ -350,8 +325,7 @@ export default function VideoVault() {
                   A premium lesson library designed around the exact workflows your members are paying for.
                 </h1>
                 <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-                  Start with the spoken platform walkthroughs (included in the app build). Academy lessons in the groups
-                  below play for every visitor while the platform is unlocked for recording.
+                  Lessons appear here after they are published in Command Center. The vault stays empty until then.
                 </p>
               </div>
             </div>
@@ -362,7 +336,7 @@ export default function VideoVault() {
                 </div>
                 <p className="text-sm font-semibold">{items.length}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Walkthroughs plus published academy lessons currently in the vault.
+                  Published academy lessons currently in the vault.
                 </p>
               </div>
               <div className="rounded-2xl border bg-background/80 p-4">
@@ -378,7 +352,7 @@ export default function VideoVault() {
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary/12 text-primary">
                   <Clock3 className="h-5 w-5" />
                 </div>
-                <p className="text-sm font-semibold">On-demand walkthroughs</p>
+                <p className="text-sm font-semibold">On-demand lessons</p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Members can open lessons without leaving the platform workflow.
                 </p>
@@ -410,7 +384,7 @@ export default function VideoVault() {
                       ? "Retry sync — tier is loaded from the server, not the browser session."
                       : accessChecking
                         ? "Confirming your plan from Mongo-backed /api/user/sync."
-                        : "Platform walkthroughs play for everyone. Academy lessons in other groups need Pro to play."}
+                        : "Academy lessons published in Command Center play here."}
                   </p>
                 </div>
               </div>
@@ -441,8 +415,7 @@ export default function VideoVault() {
                   <p className="mt-1 text-xs text-muted-foreground">
                     {listErrorObj instanceof Error
                       ? listErrorObj.message
-                      : "Could not load the published video library."}{" "}
-                    Built-in walkthroughs below still play.
+                      : "Could not load the published video library."}
                   </p>
                 </div>
               </div>

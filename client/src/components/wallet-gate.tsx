@@ -284,7 +284,7 @@ export function WalletGate({ children }: { children: React.ReactNode }) {
             Need help before connecting?
           </div>
           <p className="mt-1 leading-relaxed">
-            You can still browse trading, spoken walkthroughs on Videos, courses, pricing, and the deposit guide without connecting a wallet first.
+            You can still browse trading, Videos, courses, pricing, and the deposit guide without connecting a wallet first.
           </p>
         </div>
 
