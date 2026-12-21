@@ -290,9 +290,19 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         }
         setDemoAccount(placed.account);
         const sideWord = isSpot ? (isBuy ? "Buy" : "Sell") : isBuy ? "Long" : "Short";
+        const fillTitle =
+          placed.action === "added"
+            ? `Added to demo ${coin} ${sideWord.toLowerCase()}`
+            : placed.action === "reduced"
+              ? `Reduced demo ${coin} position`
+              : placed.action === "closed"
+                ? `Closed demo ${coin}`
+                : placed.action === "flipped"
+                  ? `Flipped demo ${coin} to ${sideWord.toLowerCase()}`
+                  : `Demo ${sideWord} filled`;
         toast({
-          title: `Demo ${sideWord} filled`,
-          description: `${qty} ${coin} @ $${fmt(fillPrice)} · drag the green TP and red SL on the chart.`,
+          title: fillTitle,
+          description: `${qty} ${coin} @ $${fmt(fillPrice)} · one position per market, like Hyperliquid.`,
         });
         if (walletAddr) {
           try {

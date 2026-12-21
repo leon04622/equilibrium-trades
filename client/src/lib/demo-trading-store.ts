@@ -7,6 +7,7 @@ import {
   openDemoPosition,
   updateDemoTpsl,
   type DemoAccount,
+  type DemoPosition,
   type DemoSide,
 } from "@shared/demo-trading";
 
@@ -47,16 +48,51 @@ export function setDemoMode(on: boolean): void {
   emitDemoChanged();
 }
 
+/** Older demo saves could stack two BTC rows; Hyperliquid only nets one position per coin. */
+function coalesceOnePositionPerCoin(account: DemoAccount): DemoAccount {
+  const groups = new Map<string, DemoPosition[]>();
+  for (const p of account.positions) {
+    const key = p.coin.trim().toUpperCase();
+    const list = groups.get(key) ?? [];
+    list.push(p);
+    groups.set(key, list);
+  }
+  if ([...groups.values()].every((g) => g.length <= 1)) return account;
+  let cash = 1_000_000;
+  let positions: DemoPosition[] = [];
+  const closed = account.closed;
+  for (const list of groups.values()) {
+    const [first, ...rest] = list;
+    if (!first) continue;
+    let acc: DemoAccount = { cash, positions: [first], closed: [] };
+    for (const extra of rest) {
+      const next = openDemoPosition(acc, {
+        coin: extra.coin,
+        side: extra.side,
+        size: extra.size,
+        price: extra.entry,
+        leverage: extra.leverage,
+        sl: extra.sl,
+        tp: extra.tp,
+      });
+      if (next.ok) acc = next.account;
+    }
+    positions = positions.concat(acc.positions);
+    cash = acc.cash;
+  }
+  return { cash: account.cash, positions, closed };
+}
+
 export function loadDemoAccount(): DemoAccount {
   const acct = readJson<DemoAccount>(DEMO_STORAGE_KEY, emptyDemoAccount());
   if (!acct || typeof acct.cash !== "number" || !Array.isArray(acct.positions)) {
     return emptyDemoAccount();
   }
-  return {
+  return coalesceOnePositionPerCoin({
     cash: acct.cash,
     positions: acct.positions ?? [],
     closed: acct.closed ?? [],
-  };
+  });
 }
 
 export function saveDemoAccount(account: DemoAccount): void {

@@ -52,6 +52,32 @@ export function demoEquity(account: DemoAccount, marks: Record<string, number>):
   return eq;
 }
 
+export type DemoFillAction = "opened" | "added" | "reduced" | "closed" | "flipped";
+
+export type DemoFillResult =
+  | { ok: true; account: DemoAccount; position: DemoPosition | null; action: DemoFillAction }
+  | { ok: false; error: string };
+
+function sameDemoCoin(a: string, b: string): boolean {
+  return a.trim().toUpperCase() === b.trim().toUpperCase();
+}
+
+export function demoPositionOnCoin(account: DemoAccount, coin: string): DemoPosition | undefined {
+  return account.positions.find((p) => sameDemoCoin(p.coin, coin));
+}
+
+function optionalLevel(v: number | null | undefined): number | null | undefined {
+  return v != null && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function replacePosition(account: DemoAccount, next: DemoPosition): DemoAccount {
+  return {
+    ...account,
+    positions: account.positions.map((p) => (p.id === next.id ? next : p)),
+  };
+}
+
+/** Hyperliquid-style: one net position per coin. Same side adds; opposite reduces, closes, or flips. */
 export function openDemoPosition(
   account: DemoAccount,
   input: {
@@ -64,11 +90,18 @@ export function openDemoPosition(
     tp?: number | null;
     now?: string;
   },
-): { ok: true; account: DemoAccount; position: DemoPosition } | { ok: false; error: string } {
+): DemoFillResult {
   const size = input.size;
   const price = input.price;
   const lev = Math.max(1, input.leverage || 1);
   if (!(size > 0) || !(price > 0)) return { ok: false, error: "Enter a size and wait for a live price." };
+  const existing = demoPositionOnCoin(account, input.coin);
+  if (existing) {
+    if (existing.side === input.side) {
+      return addToDemoPosition(account, existing, { ...input, size, price, leverage: lev });
+    }
+    return reduceOrFlipDemoPosition(account, existing, { ...input, size, price, leverage: lev });
+  }
   const notional = size * price;
   const margin = notional / lev;
   const fee = demoFee(notional);
@@ -86,18 +119,126 @@ export function openDemoPosition(
     size,
     entry: price,
     leverage: lev,
-    sl: input.sl ?? null,
-    tp: input.tp ?? null,
+    sl: optionalLevel(input.sl) ?? null,
+    tp: optionalLevel(input.tp) ?? null,
     openedAt: input.now ?? new Date().toISOString(),
     margin,
   };
   return {
     ok: true,
+    action: "opened",
     position,
     account: {
       cash: account.cash - need,
       positions: [...account.positions, position],
       closed: account.closed,
+    },
+  };
+}
+
+function addToDemoPosition(
+  account: DemoAccount,
+  existing: DemoPosition,
+  input: {
+    coin: string;
+    side: DemoSide;
+    size: number;
+    price: number;
+    leverage: number;
+    sl?: number | null;
+    tp?: number | null;
+  },
+): DemoFillResult {
+  const newSize = existing.size + input.size;
+  const newEntry = (existing.entry * existing.size + input.price * input.size) / newSize;
+  const lev = Math.max(1, input.leverage || existing.leverage);
+  const newMargin = (newSize * newEntry) / lev;
+  const fee = demoFee(input.size * input.price);
+  const cashAfter = account.cash + existing.margin - newMargin - fee;
+  if (cashAfter + 1e-9 < 0) {
+    return {
+      ok: false,
+      error: `Demo account has $${account.cash.toFixed(2)} free. Adding to ${existing.coin} needs extra margin + fees.`,
+    };
+  }
+  const position: DemoPosition = {
+    ...existing,
+    size: newSize,
+    entry: newEntry,
+    leverage: lev,
+    margin: newMargin,
+    sl: optionalLevel(input.sl) ?? existing.sl ?? null,
+    tp: optionalLevel(input.tp) ?? existing.tp ?? null,
+  };
+  return {
+    ok: true,
+    action: "added",
+    position,
+    account: { ...replacePosition(account, position), cash: cashAfter },
+  };
+}
+
+function reduceOrFlipDemoPosition(
+  account: DemoAccount,
+  existing: DemoPosition,
+  input: {
+    coin: string;
+    side: DemoSide;
+    size: number;
+    price: number;
+    leverage: number;
+    sl?: number | null;
+    tp?: number | null;
+    now?: string;
+  },
+): DemoFillResult {
+  if (input.size + 1e-12 >= existing.size) {
+    const leftover = input.size - existing.size;
+    const closed = closeDemoPosition(account, existing.id, input.price, input.now);
+    if (!closed.ok) return { ok: false, error: closed.error };
+    if (leftover <= 1e-12) {
+      return { ok: true, action: "closed", position: null, account: closed.account };
+    }
+    const opened = openDemoPosition(closed.account, {
+      ...input,
+      size: leftover,
+    });
+    if (!opened.ok) return opened;
+    return { ok: true, action: "flipped", position: opened.position, account: opened.account };
+  }
+
+  const closeSize = input.size;
+  const pnl =
+    existing.side === "long"
+      ? closeSize * (input.price - existing.entry)
+      : closeSize * (existing.entry - input.price);
+  const fee = demoFee(closeSize * input.price);
+  const released = existing.margin * (closeSize / existing.size);
+  const remainSize = existing.size - closeSize;
+  const remainMargin = existing.margin - released;
+  const now = input.now ?? new Date().toISOString();
+  const closedRow: DemoClosedTrade = {
+    ...existing,
+    id: `${existing.id}_partial_${now}`,
+    size: closeSize,
+    margin: released,
+    exit: input.price,
+    pnl: pnl - fee,
+    closedAt: now,
+  };
+  const position: DemoPosition = {
+    ...existing,
+    size: remainSize,
+    margin: remainMargin,
+  };
+  return {
+    ok: true,
+    action: "reduced",
+    position,
+    account: {
+      cash: account.cash + released + pnl - fee,
+      positions: account.positions.map((p) => (p.id === existing.id ? position : p)),
+      closed: [closedRow, ...account.closed].slice(0, 80),
     },
   };
 }
