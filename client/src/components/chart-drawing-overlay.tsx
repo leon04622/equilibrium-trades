@@ -25,6 +25,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UI_FONT } from "@/lib/ui-font";
 import { useWallet } from "@/lib/wallet-context";
 import {
   bullFlagGuideStep,
@@ -545,7 +546,7 @@ export function ChartDrawingProvider({
               y={flagHigh.y - 4}
               fill={stroke}
               fontSize={10}
-              fontFamily="monospace"
+              fontFamily={UI_FONT}
             >
               {d.label}
             </text>,

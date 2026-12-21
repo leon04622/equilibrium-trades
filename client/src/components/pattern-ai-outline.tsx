@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNod
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { formatPatternPrice, type PatternSketch, type PatternSketchPoint } from "@shared/pattern-sketch";
 import { cn } from "@/lib/utils";
+import { UI_FONT } from "@/lib/ui-font";
 import {
   buildPatternOutlineFromCandles,
   sketchTimeCoordinate,
@@ -199,7 +200,7 @@ export function PatternAiOutline({
           paintOrder="stroke"
           fontSize={12}
           fontWeight={600}
-          fontFamily="ui-sans-serif, system-ui"
+          fontFamily={UI_FONT}
         >
           {label} {formatPatternPrice(lvl.price)}
         </text>,
@@ -217,7 +218,7 @@ export function PatternAiOutline({
             y={first.y - 8}
             fill={stroke}
             fontSize={10}
-            fontFamily="ui-sans-serif, system-ui"
+            fontFamily={UI_FONT}
             opacity={0.95}
           >
             {sketch.label}

@@ -27,6 +27,7 @@ import {
 } from "@/lib/hyperliquid-client";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { useDemoChartOverlay } from "@/lib/use-demo-chart-overlay";
+import { UI_FONT } from "@/lib/ui-font";
 import { setDemoTpsl } from "@/lib/demo-trading-store";
 import {
   advanceTrailingRatchet,
@@ -1271,7 +1272,7 @@ export function ApexSovereign({
           fill={HL_TP}
           fontSize={10}
           fontWeight={700}
-          fontFamily="ui-monospace, monospace"
+          fontFamily={UI_FONT}
           style={{ pointerEvents: "none" }}
         >
           TP
@@ -1282,7 +1283,7 @@ export function ApexSovereign({
           y={4}
           fill="#e8ecf1"
           fontSize={9}
-          fontFamily="ui-monospace, monospace"
+          fontFamily={UI_FONT}
           style={{ pointerEvents: "none" }}
         />
         <foreignObject x={w - 20} y={-10} width={18} height={20}>
@@ -1384,7 +1385,7 @@ export function ApexSovereign({
           fill={HL_SL}
           fontSize={10}
           fontWeight={700}
-          fontFamily="ui-monospace, monospace"
+          fontFamily={UI_FONT}
           style={{ pointerEvents: "none" }}
         >
           SL
@@ -1395,7 +1396,7 @@ export function ApexSovereign({
           y={4}
           fill="#e8ecf1"
           fontSize={9}
-          fontFamily="ui-monospace, monospace"
+          fontFamily={UI_FONT}
           style={{ pointerEvents: "none" }}
         />
         <foreignObject x={w - 20} y={-10} width={18} height={20}>
@@ -1460,7 +1461,7 @@ export function ApexSovereign({
           fillOpacity={0.72}
           fontSize={9}
           fontWeight={600}
-          fontFamily="ui-monospace, monospace"
+          fontFamily={UI_FONT}
         />
       </g>
     </svg>

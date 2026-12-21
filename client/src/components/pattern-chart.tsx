@@ -35,6 +35,7 @@ import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { PremiumFeatureLock } from "@/components/premium-feature-lock";
+import { UI_FONT } from "@/lib/ui-font";
 import { loadCachedCandles, saveCachedCandles } from "@/lib/chart-candle-storage";
 import { chartCandlePollMs } from "@/lib/chart-candle-poll";
 import {
@@ -710,7 +711,7 @@ function PatternChartComponent({
 
 
     const chartOpts = {
-      layout: { background: { type: ColorType.Solid, color: BG }, textColor: TEXT },
+      layout: { background: { type: ColorType.Solid, color: BG }, textColor: TEXT, fontFamily: UI_FONT },
       grid: { vertLines: { color: GRID }, horzLines: { color: GRID } },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: {
@@ -868,7 +869,7 @@ function PatternChartComponent({
     if (!hideIndicators && rsiContainerRef.current && stochContainerRef.current) {
       const indOpts = {
         ...chartOpts,
-        layout: { background: { type: ColorType.Solid, color: BG_IND }, textColor: TEXT },
+        layout: { background: { type: ColorType.Solid, color: BG_IND }, textColor: TEXT, fontFamily: UI_FONT },
         grid: { vertLines: { color: "#252a40" }, horzLines: { color: "#252a40" } },
       };
 
