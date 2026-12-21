@@ -33,6 +33,9 @@ export interface PatternSignal {
   smaRelationship: string;
   educationalNote: string;
   whatToWatch: string;
+  whyDetected?: string;
+  invalidation?: string;
+  risks?: string;
   detectedAt: string;
   counterTrend?: boolean;
   volumeConfirmed?: boolean;
@@ -154,6 +157,28 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
         {signal.marketBiasLabel && <p className="text-xs text-muted-foreground">{signal.marketBiasLabel}</p>}
         <p className="text-xs text-muted-foreground">{signal.educationalNote}</p>
         {signal.whatToWatch && <p className="text-xs">{signal.whatToWatch}</p>}
+        {(signal.whyDetected || signal.invalidation || signal.risks) && (
+          <div className="space-y-2 rounded-lg border bg-background/60 p-2.5 text-[11px] leading-snug">
+            {signal.whyDetected && (
+              <p>
+                <span className="font-semibold text-foreground">Why this fired. </span>
+                <span className="text-muted-foreground">{signal.whyDetected}</span>
+              </p>
+            )}
+            {signal.invalidation && (
+              <p>
+                <span className="font-semibold text-foreground">Invalid if. </span>
+                <span className="text-muted-foreground">{signal.invalidation}</span>
+              </p>
+            )}
+            {signal.risks && (
+              <p>
+                <span className="font-semibold text-destructive">Risks. </span>
+                <span className="text-muted-foreground">{signal.risks}</span>
+              </p>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

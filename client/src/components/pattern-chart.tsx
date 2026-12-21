@@ -60,6 +60,9 @@ interface EducationalPatternSignal {
   smaRelationship: string;
   educationalNote: string;
   whatToWatch: string;
+  whyDetected?: string;
+  invalidation?: string;
+  risks?: string;
   detectedAt: string;
   tradeable: boolean;
   maFilterReason: string;
@@ -1717,6 +1720,18 @@ function PatternChartComponent({
                 <p className="text-[11px] text-amber-200/90 leading-snug">
                   <span className="font-semibold text-amber-400">Next: </span>
                   {activeSignal.whatToWatch}
+                </p>
+              ) : null}
+              {activeSignal.invalidation ? (
+                <p className="text-[11px] text-[#b2b5be] leading-snug">
+                  <span className="font-semibold text-rose-300">Invalid if: </span>
+                  {activeSignal.invalidation}
+                </p>
+              ) : null}
+              {activeSignal.risks ? (
+                <p className="text-[11px] text-[#b2b5be] leading-snug">
+                  <span className="font-semibold text-amber-400">Risks: </span>
+                  {activeSignal.risks}
                 </p>
               ) : null}
             </div>

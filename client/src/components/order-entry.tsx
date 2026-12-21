@@ -3,6 +3,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Loader2, ShieldCheck, Zap } from "lucide-react";
+import { computePretradeRisk, formatUsd } from "@shared/pretrade-risk";
+import { DEMO_START_CASH, demoEquity, type DemoAccount } from "@shared/demo-trading";
+import {
+  flattenDemoTrade,
+  isDemoMode,
+  loadDemoAccount,
+  placeDemoTrade,
+  resetDemoAccount,
+  setDemoMode,
+} from "@/lib/demo-trading-store";
 import { useTrading } from "@/lib/trading-context";
 import { useWallet } from "@/lib/wallet-context";
 import {
@@ -29,6 +39,7 @@ export type OrderSubmitPayload = {
   price: number;
   leverage: number;
   isSpot: boolean;
+  demo?: boolean;
 };
 
 interface OrderEntryProps {
@@ -57,6 +68,8 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const [maxLev, setMaxLev] = useState(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [previewSide, setPreviewSide] = useState<"long" | "short">("long");
+  const [demoOn, setDemoOn] = useState(() => isDemoMode());
+  const [demoAccount, setDemoAccount] = useState<DemoAccount>(() => loadDemoAccount());
   const isSpot = isSpotCoin(coin);
 
   const {
@@ -71,13 +84,16 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     refreshAccount,
     placeTPSL,
   } = useTrading();
-  const tradableUsd = tradableCollateralUsd({
+  const liveTradableUsd = tradableCollateralUsd({
     balance,
     withdrawable,
     accountValue,
     marginUsed,
     spotUsdcAvailable,
   });
+  const demoMarks = { [coin]: currentPrice };
+  const demoFree = demoAccount.cash;
+  const tradableUsd = demoOn ? demoFree : liveTradableUsd;
   const {
     address: walletAddr,
     isConnected,
@@ -108,9 +124,10 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   };
 
   const resolveTradableUsd = async (): Promise<number> => {
-    if (tradableUsd >= 0.5) return tradableUsd;
+    if (demoOn) return loadDemoAccount().cash;
+    if (liveTradableUsd >= 0.5) return liveTradableUsd;
     const snap = await refreshAccount({ silent: true });
-    if (!snap) return tradableUsd;
+    if (!snap) return liveTradableUsd;
     return tradableCollateralUsd(snap);
   };
 
@@ -129,8 +146,9 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const toastNoBuyingPower = () => {
     toast({
       title: "Nothing to size",
-      description:
-        walletUsdcTotal >= 0.5
+      description: demoOn
+        ? "Demo cash is $0. Reset the practice account to start again with $10,000."
+        : walletUsdcTotal >= 0.5
           ? "USDC is still in your wallet. Deposit to Hyperliquid, then use 100%."
           : "Hyperliquid buying power is $0. Deposit USDC to trade — a saved profile total is not margin.",
       variant: "destructive",
@@ -169,27 +187,29 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   };
 
   const handleSubmit = async (isBuy: boolean) => {
-    const ready = await ensureTradeReady();
-    if (!ready) {
-      return;
-    }
+    if (!demoOn) {
+      const ready = await ensureTradeReady();
+      if (!ready) {
+        return;
+      }
 
-    if (!signer) {
-      toast({ title: "Wallet not ready", description: "Please connect your wallet first.", variant: "destructive" });
-      return;
-    }
+      if (!signer) {
+        toast({ title: "Wallet not ready", description: "Please connect your wallet first.", variant: "destructive" });
+        return;
+      }
 
-    if (isCheckingApproval) {
-      toast({ title: "One moment", description: "Checking your account setup…" });
-      return;
-    }
+      if (isCheckingApproval) {
+        toast({ title: "One moment", description: "Checking your account setup…" });
+        return;
+      }
 
-    if (isPreparingHyperliquidSession) {
-      toast({
-        title: "Finishing setup",
-        description: "Complete any wallet prompts for trading setup, then try again.",
-      });
-      return;
+      if (isPreparingHyperliquidSession) {
+        toast({
+          title: "Finishing setup",
+          description: "Complete any wallet prompts for trading setup, then try again.",
+        });
+        return;
+      }
     }
 
     let qty = getSizeNum();
@@ -231,6 +251,70 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     const isSpot = isSpotCoin(coin);
     setIsSubmitting(true);
     try {
+      if (demoOn) {
+        const fillPrice = getExecPrice();
+        const tp = takeProfit ? parseFloat(takeProfit) : undefined;
+        const sl = stopLoss ? parseFloat(stopLoss) : undefined;
+        const placed = placeDemoTrade({
+          coin,
+          side: isBuy ? "long" : "short",
+          size: qty,
+          price: fillPrice,
+          leverage: isSpot ? 1 : leverage,
+          sl: sl != null && Number.isFinite(sl) ? sl : null,
+          tp: tp != null && Number.isFinite(tp) ? tp : null,
+        });
+        if (!placed.ok) {
+          toast({ title: "Demo order failed", description: placed.error, variant: "destructive" });
+          return;
+        }
+        setDemoAccount(placed.account);
+        const sideWord = isSpot ? (isBuy ? "Buy" : "Sell") : isBuy ? "Long" : "Short";
+        toast({
+          title: `Demo ${sideWord} filled`,
+          description: `${qty} ${coin} @ $${fmt(fillPrice)} · practice only — no live order was sent.`,
+        });
+        if (walletAddr) {
+          try {
+            void saveTradeToJournal(walletAddr, {
+              walletAddress: walletAddr,
+              pair: pairLabel?.trim() || `${coin}/USDT`,
+              coin,
+              side: isBuy ? "long" : "short",
+              entryPrice: fillPrice,
+              size: qty,
+              stopLoss: sl != null && Number.isFinite(sl) ? sl : null,
+              takeProfit: tp != null && Number.isFinite(tp) ? tp : null,
+              leverage: isSpot ? 1 : leverage,
+              patternStatusAtEntry: aiPatternStatus ?? null,
+              openedAt: new Date().toISOString(),
+            });
+          } catch (journalErr) {
+            console.warn("[trade journal]", journalErr);
+          }
+        }
+        setSize("");
+        setLimitPrice("");
+        setTakeProfit("");
+        setStopLoss("");
+        onOrderSubmit?.({
+          isBuy,
+          side: isBuy ? "long" : "short",
+          orderType,
+          qty,
+          price: fillPrice,
+          leverage: isSpot ? 1 : leverage,
+          isSpot,
+          demo: true,
+        });
+        return;
+      }
+
+      if (!signer) {
+        toast({ title: "Wallet not ready", description: "Please connect your wallet first.", variant: "destructive" });
+        return;
+      }
+
       // Set leverage before placing order (perps only — spot has no leverage)
       if (!isSpot) {
         await setLeverage(signer, coin, leverage, true);
@@ -353,9 +437,18 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     }
   };
 
-  const notionalValue = getSizeNum() * getExecPrice();
   const effectiveLeverage = isSpot ? 1 : leverage;
-  const marginRequired = effectiveLeverage > 0 ? notionalValue / effectiveLeverage : notionalValue;
+  const slNum = stopLoss ? parseFloat(stopLoss) : NaN;
+  const risk = computePretradeRisk({
+    side: previewSide,
+    size: getSizeNum(),
+    entryPrice: getExecPrice(),
+    leverage: effectiveLeverage,
+    stopLoss: Number.isFinite(slNum) && slNum > 0 ? slNum : null,
+    isSpot,
+    isMarket: orderType === "market",
+  });
+  const demoEq = demoEquity(demoAccount, demoMarks);
 
   return (
     <div className="flex flex-col gap-3 p-3">
@@ -364,12 +457,34 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
           <div>
             <p className="text-sm font-semibold">Order Entry</p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Build the trade with size, leverage, and protective levels before sending it live.
+              {demoOn
+                ? "Practice mode — fills locally against $10,000 demo cash. Nothing is sent to Hyperliquid."
+                : "Build the trade with size, leverage, and protective levels before sending it live."}
             </p>
           </div>
-          <div className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-background/80 px-2 py-1 text-[10px] text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            {isSpot ? "Spot" : "Perps"}
+          <div className="flex flex-col items-end gap-1">
+            <div className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-background/80 px-2 py-1 text-[10px] text-muted-foreground">
+              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+              {isSpot ? "Spot" : "Perps"}
+            </div>
+            <button
+              type="button"
+              className={cn(
+                "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                demoOn
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  : "border-border text-muted-foreground",
+              )}
+              onClick={() => {
+                const next = !demoOn;
+                setDemoOn(next);
+                setDemoMode(next);
+                setDemoAccount(loadDemoAccount());
+              }}
+              data-testid="toggle-demo-mode"
+            >
+              {demoOn ? "Demo on" : "Demo off"}
+            </button>
           </div>
         </div>
       </div>
@@ -396,9 +511,15 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       {/* Balance summary — perp free collateral (HL); wallet USDC is separate until deposited */}
       <div className="rounded-xl border bg-card/60 px-3 py-2 text-[11px] space-y-1">
         <div className="flex items-center justify-between">
-          <span className="text-muted-foreground">Perp available</span>
+          <span className="text-muted-foreground">{demoOn ? "Demo cash" : "Perp available"}</span>
           <span className="font-mono text-foreground">${fmt(tradableUsd)}</span>
         </div>
+        {demoOn && (
+          <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
+            <span>Demo equity (incl. open PnL)</span>
+            <span className="font-mono">${fmt(demoEq)}</span>
+          </div>
+        )}
         {!isSpot && (
           <div className="flex items-center justify-between text-muted-foreground/90">
             <span>HL account (perp + spot)</span>
@@ -557,21 +678,54 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
-      {/* Order summary */}
-      {getSizeNum() > 0 && (
-        <div className="rounded-xl border bg-muted/30 px-3 py-2 text-[11px] space-y-1.5">
+      {/* Order summary + risk calculator */}
+      {getSizeNum() > 0 && risk && (
+        <div className="rounded-xl border bg-muted/30 px-3 py-2 text-[11px] space-y-1.5" data-testid="pretrade-risk">
           <div className="flex items-center gap-1 text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
             <Zap className="h-3 w-3" />
-            Order summary
+            Risk before you send
           </div>
           <div className="flex justify-between">
-            <span className="text-muted-foreground">Order Value</span>
-            <span className="font-mono">${fmt(notionalValue)}</span>
+            <span className="text-muted-foreground">Notional</span>
+            <span className="font-mono">{formatUsd(risk.notional)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-muted-foreground">Margin Required</span>
-            <span className="font-mono">${fmt(marginRequired)}</span>
+            <span className="text-muted-foreground">Leverage</span>
+            <span className="font-mono">{risk.leverage}x</span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Margin</span>
+            <span className="font-mono">{formatUsd(risk.margin)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Est. fees (in + out)</span>
+            <span className="font-mono">{formatUsd(risk.roundTripFee)}</span>
+          </div>
+          {orderType === "market" && (
+            <>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Typical slippage</span>
+                <span className="font-mono">{formatUsd(risk.typicalSlippageUsd)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Max IOC slippage (2%)</span>
+                <span className="font-mono">{formatUsd(risk.maxMarketSlippageUsd)}</span>
+              </div>
+            </>
+          )}
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Potential loss at stop</span>
+            <span className={cn("font-mono", risk.potentialLoss != null ? "text-bearish" : "text-muted-foreground")}>
+              {risk.potentialLoss != null
+                ? `${formatUsd(risk.potentialLoss)}${
+                    risk.potentialLossPctOfMargin != null
+                      ? ` (${risk.potentialLossPctOfMargin.toFixed(0)}% of margin)`
+                      : ""
+                  }`
+                : "Add a stop"}
+            </span>
+          </div>
+          <p className="text-[10px] leading-snug text-muted-foreground">{risk.liquidationHint}</p>
         </div>
       )}
 
@@ -599,10 +753,55 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </Button>
       </div>
 
-      {!isConnected && (
+      {!isConnected && !demoOn && (
         <p className="text-center text-[11px] text-muted-foreground">
-          Connect your wallet to trade
+          Connect your wallet to trade live, or turn Demo on to practise with $10,000.
         </p>
+      )}
+
+      {demoOn && (
+        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" data-testid="demo-positions">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Practice positions</p>
+            <button
+              type="button"
+              className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => setDemoAccount(resetDemoAccount())}
+              data-testid="reset-demo-account"
+            >
+              Reset ${DEMO_START_CASH.toLocaleString()}
+            </button>
+          </div>
+          {demoAccount.positions.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">No open demo trades. Long or short to practise.</p>
+          ) : (
+            demoAccount.positions.map((p) => {
+              const mark = p.coin === coin ? currentPrice : p.entry;
+              const pnl = p.side === "long" ? p.size * (mark - p.entry) : p.size * (p.entry - mark);
+              return (
+                <div key={p.id} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono">
+                    {p.side} {p.size} {p.coin} @ {fmt(p.entry)}
+                  </span>
+                  <span className={cn("font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
+                    {formatUsd(pnl)}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[10px]"
+                    onClick={() => {
+                      const closed = flattenDemoTrade(p.id, mark);
+                      if (closed.ok) setDemoAccount(closed.account);
+                    }}
+                  >
+                    Close
+                  </Button>
+                </div>
+              );
+            })
+          )}
+        </div>
       )}
     </div>
   );

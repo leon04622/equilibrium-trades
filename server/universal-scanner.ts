@@ -31,6 +31,7 @@ import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates, patternStructureKey, persistPatternRows } from "./MultiPatternEngine";
 import { findPivotHighsLows } from "./pattern-shoulders";
 import { comparePatternPriority, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import { explainDetectedPattern } from "@shared/pattern-explanation";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
 export { detectStrictFlagWithVolume } from "./pattern-strict-volume";
@@ -104,6 +105,9 @@ export interface EducationalPatternSignal {
   smaRelationship: string;
   educationalNote: string;
   whatToWatch: string;
+  whyDetected?: string;
+  invalidation?: string;
+  risks?: string;
   detectedAt: Date;
   tradeable: boolean;
   maFilterReason: string;
@@ -229,6 +233,19 @@ function buildEducationalSignalFromCandidate(
   const apexTier = alignedCoil && tradeable ? "high_probability_trend_aligned"
     : apexResult.pattern ? "standard" : "no_pattern_apex";
 
+  const explained = explainDetectedPattern({
+    patternName,
+    bias,
+    patternStatus,
+    timeframe,
+    counterTrend,
+    volumeConfirmed: best.volumeOk,
+    marketBiasLabel,
+    entryPrice: best.p.entryPrice,
+    stopLoss: best.p.stopLoss,
+    takeProfit: best.p.takeProfit,
+  });
+
   return {
     id: `${coin}:${timeframe}:${patternStructureKey(best.p)}`,
     coin,
@@ -252,6 +269,9 @@ function buildEducationalSignalFromCandidate(
     apexScanState: apexResult.scanState,
     apexTier,
     sketch: best.p.sketch,
+    whyDetected: explained.whyDetected,
+    invalidation: explained.invalidation,
+    risks: explained.risks,
   };
 }
 
@@ -320,13 +340,21 @@ export async function analyzeEducationalUniversal(
     if (!crossover) return [];
     const crossBias = crossover === "bullish_crossover" ? "bullish" : "bearish";
     const price = currentSMA.price;
+    const patternName = `21/200 SMA ${crossover === "bullish_crossover" ? "Bullish" : "Bearish"} Crossover`;
+    const explained = explainDetectedPattern({
+      patternName,
+      bias: crossBias,
+      patternStatus: "developed",
+      timeframe,
+      marketBiasLabel,
+    });
     return [
       {
         id: `${coin}:${timeframe}:cross:${crossBias}`,
         coin,
         timeframe,
         bias: crossBias,
-        patternName: `21/200 SMA ${crossover === "bullish_crossover" ? "Bullish" : "Bearish"} Crossover`,
+        patternName,
         patternStatus: "developed",
         sma21: currentSMA.sma21,
         sma200: currentSMA.sma200,
@@ -341,6 +369,9 @@ export async function analyzeEducationalUniversal(
         apexEngineNote: apexResult.note,
         apexScanState: apexResult.scanState,
         apexTier: "no_pattern_apex",
+        whyDetected: explained.whyDetected,
+        invalidation: explained.invalidation,
+        risks: explained.risks,
       },
     ];
   }
