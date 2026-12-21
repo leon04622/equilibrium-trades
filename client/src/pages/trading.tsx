@@ -25,6 +25,8 @@ import { cn } from "@/lib/utils";
 import { PoweredByHyperliquid } from "@/components/powered-by-hyperliquid";
 import { coinToTradingViewSymbol } from "@/lib/tradingview-symbol";
 import { persistTradingViewWorkspace } from "@/lib/tradingview-chart-url";
+import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
+import { pickFeaturedChartSignals, type PatternSketch } from "@shared/pattern-sketch";
 
 const LS_COIN = "eq_trading_coin";
 const LS_TF = "eq_trading_timeframe";
@@ -92,6 +94,7 @@ export default function Trading({ visible = true }: TradingProps) {
   const { openPaywall } = usePaywall();
   const { hasAccess, isConnected } = useSubscription();
   const { address: walletAddr } = useWallet();
+  const { pinOnFill } = useEntryPatternPins();
 
   const { pathname, search } = useLocation();
 
@@ -265,8 +268,38 @@ export default function Trading({ visible = true }: TradingProps) {
           order.price > 0 ? order.price.toLocaleString() : "market"
         }`,
       });
+
+      const eduPatterns = Array.isArray(eduPatternsRaw) ? eduPatternsRaw : [];
+      const featured = pickFeaturedChartSignals(
+        eduPatterns.filter(
+          (p: { coin?: string; timeframe?: string; sketch?: PatternSketch }) =>
+            p.coin === coin && p.timeframe === chartInterval && (p.sketch?.lines.length ?? 0) >= 2,
+        ),
+      )[0] as
+        | {
+            patternName: string;
+            bias: "bullish" | "bearish" | "neutral";
+            sketch: PatternSketch;
+          }
+        | undefined;
+      if (!featured?.sketch) return;
+      const pinned = pinOnFill({
+        coin,
+        timeframe: chartInterval,
+        side: isLong ? "long" : "short",
+        patternName: featured.patternName,
+        bias: featured.bias,
+        sketch: featured.sketch,
+        fillPrice: order.price,
+      });
+      if (pinned) {
+        toast({
+          title: "Entry pattern locked",
+          description: `${featured.patternName} stays on ${coin} ${chartInterval} until you remove it.`,
+        });
+      }
     },
-    [toast, displaySymbol],
+    [toast, displaySymbol, eduPatternsRaw, coin, chartInterval, pinOnFill],
   );
   const price = currentTicker ? parseFloat(currentTicker.markPx) : 0;
   const prevPrice = currentTicker ? parseFloat(currentTicker.prevDayPx) : price;

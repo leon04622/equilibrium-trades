@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme";
 import { TradingProvider } from "@/lib/trading-context";
 import { WalletProvider } from "@/lib/wallet-context";
+import { EntryPatternPinsProvider } from "@/components/entry-pattern-pins-context";
 import { AuthProvider } from "@/context/AuthContext";
 import { UserPersistenceProvider } from "@/context/UserContext";
 import { ChatProvider } from "@/lib/chat-context";
@@ -114,6 +115,7 @@ function App() {
       <ThemeProvider>
         <AppErrorBoundary>
           <WalletProvider>
+            <EntryPatternPinsProvider>
             <AuthProvider>
             <UserPersistenceProvider>
             <UserTierSync />
@@ -156,6 +158,7 @@ function App() {
             </TradingProvider>
             </UserPersistenceProvider>
             </AuthProvider>
+            </EntryPatternPinsProvider>
           </WalletProvider>
         </AppErrorBoundary>
       </ThemeProvider>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, memo, useCallback, useMemo, type RefObject } from "react";
 import {
   createChart,
   ColorType,
@@ -29,6 +29,9 @@ import {
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
+import { EntryPatternPinBar } from "@/components/entry-pattern-pin-bar";
+import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
+import { liveSketchIsPinned, type LockedEntryPattern } from "@/lib/entry-pattern-pins";
 import { pickFeaturedChartSignals, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
@@ -300,6 +303,66 @@ function listSignalsForChart(
   );
 }
 
+function ChartPatternOutlines({
+  lockedPins,
+  outlineSignals,
+  activeSignalId,
+  displayCandles,
+  mainChartRef,
+  candleSeriesRef,
+  mainContainerRef,
+  chartLayoutTick,
+  chartVersion,
+  orderGutter,
+}: {
+  lockedPins: LockedEntryPattern[];
+  outlineSignals: EducationalPatternSignal[];
+  activeSignalId?: string;
+  displayCandles: { t: number; h: number | string; l: number | string; c?: number | string }[];
+  mainChartRef: RefObject<IChartApi | null>;
+  candleSeriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
+  mainContainerRef: RefObject<HTMLDivElement | null>;
+  chartLayoutTick: number;
+  chartVersion: number;
+  orderGutter: number;
+}) {
+  return (
+    <>
+      {lockedPins.map((pin) => (
+        <PatternAiOutline
+          key={pin.id}
+          sketch={pin.sketch}
+          patternName={pin.patternName}
+          candles={displayCandles}
+          chartRef={mainChartRef}
+          seriesRef={candleSeriesRef}
+          paneRef={mainContainerRef}
+          layoutTick={chartLayoutTick}
+          chartReadyTick={chartVersion}
+          frozen
+          tone="trade"
+          orderGutter={orderGutter}
+        />
+      ))}
+      {outlineSignals.map((s) => (
+        <PatternAiOutline
+          key={s.id}
+          sketch={s.sketch}
+          patternName={s.patternName}
+          candles={displayCandles}
+          chartRef={mainChartRef}
+          seriesRef={candleSeriesRef}
+          paneRef={mainContainerRef}
+          layoutTick={chartLayoutTick}
+          chartReadyTick={chartVersion}
+          dimmed={s.id !== activeSignalId}
+          orderGutter={orderGutter}
+        />
+      ))}
+    </>
+  );
+}
+
 function PatternChartComponent({
   symbol = "BTC",
   interval = "5m",
@@ -310,6 +373,7 @@ function PatternChartComponent({
   hideIndicators = false,
   lockPremiumIndicatorStack = false,
 }: PatternChartProps) {
+  const { pinsOnChart, removePin, clearPins } = useEntryPatternPins();
   const outerRef = useRef<HTMLDivElement>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
   const mainContainerRef = useRef<HTMLDivElement>(null);
@@ -1342,12 +1406,24 @@ function PatternChartComponent({
 
   // A previous selection may still be in state for a render after a TF change.
   // Draw and scale only the current Binance scan, including developing and broken patterns.
-  const outlineSignals = useMemo(
-    () => patternScanEnabled && usdtStrategyLive && lastRenderedDataKey === `${coin}:${interval}:usdt`
-      ? tfPatternSignals.filter((s) => (s.sketch?.lines.length ?? 0) >= 2)
-      : [],
-    [patternScanEnabled, usdtStrategyLive, lastRenderedDataKey, coin, interval, tfPatternSignals],
-  );
+  const lockedPins = useMemo(() => pinsOnChart(coin, interval), [pinsOnChart, coin, interval]);
+
+  const outlineSignals = useMemo(() => {
+    const live =
+      patternScanEnabled && usdtStrategyLive && lastRenderedDataKey === `${coin}:${interval}:usdt`
+        ? tfPatternSignals.filter((s) => (s.sketch?.lines.length ?? 0) >= 2)
+        : [];
+    return live.filter(
+      (s) =>
+        !s.sketch ||
+        !liveSketchIsPinned(lockedPins, {
+          coin: s.coin,
+          timeframe: s.timeframe,
+          patternName: s.patternName,
+          sketch: s.sketch,
+        }),
+    );
+  }, [patternScanEnabled, usdtStrategyLive, lastRenderedDataKey, coin, interval, tfPatternSignals, lockedPins]);
 
   useEffect(() => {
     const scale = mainChartRef.current?.timeScale();
@@ -1469,21 +1545,18 @@ function PatternChartComponent({
                   liqRenderedExternally
                 />
                 <ChartDrawingCanvas />
-                {outlineSignals.map((s) => (
-                  <PatternAiOutline
-                    key={s.id}
-                    sketch={s.sketch}
-                    patternName={s.patternName}
-                    candles={displayCandles}
-                    chartRef={mainChartRef}
-                    seriesRef={candleSeriesRef}
-                    paneRef={mainContainerRef}
-                    layoutTick={chartLayoutTick}
-                    chartReadyTick={chartVersion}
-                    dimmed={s.id !== activeSignal?.id}
-                    orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
-                  />
-                ))}
+                <ChartPatternOutlines
+                  lockedPins={lockedPins}
+                  outlineSignals={outlineSignals}
+                  activeSignalId={activeSignal?.id}
+                  displayCandles={displayCandles}
+                  mainChartRef={mainChartRef}
+                  candleSeriesRef={candleSeriesRef}
+                  mainContainerRef={mainContainerRef}
+                  chartLayoutTick={chartLayoutTick}
+                  chartVersion={chartVersion}
+                  orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
+                />
                 <ChartDrawingInteractionLayer />
                 <ChartCandleCountdown
                   interval={interval}
@@ -1548,21 +1621,18 @@ function PatternChartComponent({
               entryRenderedExternally
               liqRenderedExternally
             />
-            {outlineSignals.map((s) => (
-              <PatternAiOutline
-                key={s.id}
-                sketch={s.sketch}
-                patternName={s.patternName}
-                candles={displayCandles}
-                chartRef={mainChartRef}
-                seriesRef={candleSeriesRef}
-                paneRef={mainContainerRef}
-                layoutTick={chartLayoutTick}
-                chartReadyTick={chartVersion}
-                dimmed={s.id !== activeSignal?.id}
-                orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
-              />
-            ))}
+            <ChartPatternOutlines
+              lockedPins={lockedPins}
+              outlineSignals={outlineSignals}
+              activeSignalId={activeSignal?.id}
+              displayCandles={displayCandles}
+              mainChartRef={mainChartRef}
+              candleSeriesRef={candleSeriesRef}
+              mainContainerRef={mainContainerRef}
+              chartLayoutTick={chartLayoutTick}
+              chartVersion={chartVersion}
+              orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
+            />
             <ChartCandleCountdown
               interval={interval}
               candles={candles}
@@ -1789,6 +1859,12 @@ function PatternChartComponent({
             </div>
           </div>
         ) : null}
+        <EntryPatternPinBar
+          pins={lockedPins}
+          onRemove={removePin}
+          onClearAll={clearPins}
+          className={drawingEnabled ? "left-12" : "left-2"}
+        />
       </div>
 
       {!hideIndicators && (
