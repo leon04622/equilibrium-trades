@@ -16,6 +16,7 @@ import {
   pinsForChart,
   storageKeyForWallet,
   withoutChartPins,
+  withoutCoinPins,
   type LockedEntryPattern,
 } from "@/lib/entry-pattern-pins";
 import type { PatternSketch } from "@shared/pattern-sketch";
@@ -36,6 +37,7 @@ type Ctx = {
   removePin: (id: string) => void;
   clearPins: () => void;
   clearChartPins: (coin: string, timeframe: string) => void;
+  clearCoinPins: (coin: string) => void;
   pinsOnChart: (coin: string, timeframe: string) => LockedEntryPattern[];
 };
 
@@ -85,6 +87,9 @@ export function EntryPatternPinsProvider({ children }: { children: ReactNode }) 
   const clearChartPins = useCallback((coin: string, timeframe: string) => {
     setPins((cur) => withoutChartPins(cur, coin, timeframe));
   }, []);
+  const clearCoinPins = useCallback((coin: string) => {
+    setPins((cur) => withoutCoinPins(cur, coin));
+  }, []);
 
   const value = useMemo<Ctx>(
     () => ({
@@ -93,9 +98,10 @@ export function EntryPatternPinsProvider({ children }: { children: ReactNode }) 
       removePin,
       clearPins,
       clearChartPins,
+      clearCoinPins,
       pinsOnChart: (coin, timeframe) => pinsForChart(pins, coin, timeframe),
     }),
-    [pins, pinOnFill, removePin, clearPins, clearChartPins],
+    [pins, pinOnFill, removePin, clearPins, clearChartPins, clearCoinPins],
   );
 
   return <EntryPatternPinsContext.Provider value={value}>{children}</EntryPatternPinsContext.Provider>;
@@ -107,6 +113,7 @@ const EMPTY: Ctx = {
   removePin: () => undefined,
   clearPins: () => undefined,
   clearChartPins: () => undefined,
+  clearCoinPins: () => undefined,
   pinsOnChart: () => [],
 };
 

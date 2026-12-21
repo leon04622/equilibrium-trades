@@ -8,6 +8,7 @@ import {
   parseStoredEntryPins,
   pinsForChart,
   withoutChartPins,
+  withoutCoinPins,
   type LockedEntryPattern,
 } from "./entry-pattern-pins";
 
@@ -47,9 +48,17 @@ describe("entry pattern pins", () => {
     expect(entryPatternFingerprint(a)).toBe(entryPatternFingerprint(again));
   });
 
+  it("replaces any previous setup on the same coin", () => {
+    const oldBtc = pin({ id: "flag", patternName: "Bull Flag" });
+    const next = pin({ id: "triangle", patternName: "Ascending Triangle", sketch: sketch(1_800_000_000) });
+    const merged = mergePinnedEntryPattern([oldBtc, pin({ id: "eth", coin: "ETH" })], next);
+    expect(merged.map((p) => p.id)).toEqual(["triangle", "eth"]);
+  });
+
   it("keeps a newer pin and drops off the oldest past the cap", () => {
-    const many = Array.from({ length: 8 }, (_, i) => pin({ id: `old-${i}`, sketch: sketch(1_700_000_000 + i) }));
-    const extra = pin({ id: "new", sketch: sketch(1_800_000_000) });
+    const coins = ["BTC", "ETH", "SOL", "DOGE", "AVAX", "LINK", "ARB", "OP"];
+    const many = coins.map((coin, i) => pin({ id: `old-${i}`, coin, sketch: sketch(1_700_000_000 + i) }));
+    const extra = pin({ id: "new", coin: "APT", sketch: sketch(1_800_000_000) });
     const merged = mergePinnedEntryPattern(many, extra);
     expect(merged).toHaveLength(8);
     expect(merged[0]!.id).toBe("new");
@@ -60,6 +69,13 @@ describe("entry pattern pins", () => {
     const list = [pin(), pin({ id: "eth", coin: "ETH" }), pin({ id: "1h", timeframe: "1h", sketch: sketch(9) })];
     expect(pinsForChart(list, "BTC", "5m").map((p) => p.id)).toEqual(["p1"]);
     expect(withoutChartPins(list, "BTC", "5m").map((p) => p.id)).toEqual(["eth", "1h"]);
+    expect(withoutCoinPins(list, "BTC").map((p) => p.id)).toEqual(["eth"]);
+  });
+
+  it("only draws the latest taken-trade sketch on that chart", () => {
+    const older = pin({ id: "old", pinnedAt: "2026-12-21T10:00:00.000Z" });
+    const newer = pin({ id: "new", pinnedAt: "2026-12-21T12:00:00.000Z", sketch: sketch(2) });
+    expect(pinsForChart([older, newer], "BTC", "5m").map((p) => p.id)).toEqual(["new"]);
   });
 
   it("hides the live overlay when it is the same setup that was taken", () => {

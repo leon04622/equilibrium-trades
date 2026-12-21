@@ -331,13 +331,15 @@ function ChartPatternOutlines({
   chartVersion: number;
   orderGutter: number;
 }) {
+  const tradePin = lockedPins[0];
+  const liveSignals = outlineSignals.slice(0, 1);
   return (
     <>
-      {lockedPins.map((pin) => (
+      {tradePin ? (
         <PatternAiOutline
-          key={pin.id}
-          sketch={pin.sketch}
-          patternName={pin.patternName}
+          key={tradePin.id}
+          sketch={tradePin.sketch}
+          patternName={tradePin.patternName}
           candles={displayCandles}
           chartRef={mainChartRef}
           seriesRef={candleSeriesRef}
@@ -346,10 +348,11 @@ function ChartPatternOutlines({
           chartReadyTick={chartVersion}
           frozen
           tone="trade"
+          hideLevels
           orderGutter={orderGutter}
         />
-      ))}
-      {outlineSignals.map((s) => (
+      ) : null}
+      {liveSignals.map((s) => (
         <PatternAiOutline
           key={s.id}
           sketch={s.sketch}
@@ -361,6 +364,7 @@ function ChartPatternOutlines({
           layoutTick={chartLayoutTick}
           chartReadyTick={chartVersion}
           dimmed={s.id !== activeSignalId}
+          hideLevels
           orderGutter={orderGutter}
         />
       ))}
@@ -378,7 +382,7 @@ function PatternChartComponent({
   hideIndicators = false,
   lockPremiumIndicatorStack = false,
 }: PatternChartProps) {
-  const { pinsOnChart, removePin, clearChartPins } = useEntryPatternPins();
+  const { pinsOnChart, removePin, clearChartPins, clearCoinPins } = useEntryPatternPins();
   const outerRef = useRef<HTMLDivElement>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
   const mainContainerRef = useRef<HTMLDivElement>(null);
@@ -442,13 +446,19 @@ function PatternChartComponent({
 
   const { theme } = useTheme();
   const { address } = useWallet();
-  const { positions, openOrders } = useTrading();
+  const { positions, openOrders, isLoadingAccount, hlAccountSyncAt } = useTrading();
   const queryClient = useQueryClient();
   const coin = chartMarketSymbol(symbol);
   const { demoOn, demoPosition, demoOrders } = useDemoChartOverlay(coin, currentPrice);
   const livePosition = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
   const chartPosition = demoOn && demoPosition ? demoPosition : livePosition;
   const overlayOrders = demoOn && demoPosition ? demoOrders : openOrders;
+
+  useEffect(() => {
+    if (chartPosition) return;
+    if (!demoOn && isLoadingAccount && hlAccountSyncAt == null) return;
+    clearCoinPins(coin);
+  }, [chartPosition, demoOn, isLoadingAccount, hlAccountSyncAt, coin, clearCoinPins]);
 
   // After the visible chart is loaded, quietly cache nearby TFs (not all 9 at once — that stalled first paint).
   useEffect(() => {
@@ -1463,7 +1473,7 @@ function PatternChartComponent({
       slPrice,
       nativeTpslOverride.tp,
       nativeTpslOverride.sl,
-      ...(selectedSketch?.levels ?? []).map((l) => l.price),
+      ...(selectedSketch?.lines ?? []).flatMap((ln) => [ln.a.price, ln.b.price]),
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
     series.applyOptions({
       autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {

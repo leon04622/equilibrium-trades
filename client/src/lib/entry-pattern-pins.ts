@@ -43,8 +43,11 @@ export function mergePinnedEntryPattern(
   next: LockedEntryPattern,
 ): LockedEntryPattern[] {
   const fp = entryPatternFingerprint(next);
-  if (existing.some((p) => entryPatternFingerprint(p) === fp)) return existing;
-  return [{ ...next, sketch: clonePatternSketch(next.sketch) }, ...existing].slice(0, MAX_ENTRY_PATTERN_PINS);
+  if (existing.some((p) => entryPatternFingerprint(p) === fp)) {
+    return existing.filter((p) => p.coin !== next.coin || entryPatternFingerprint(p) === fp);
+  }
+  const rest = existing.filter((p) => p.coin !== next.coin);
+  return [{ ...next, sketch: clonePatternSketch(next.sketch) }, ...rest].slice(0, MAX_ENTRY_PATTERN_PINS);
 }
 
 export function pinsForChart(
@@ -52,7 +55,11 @@ export function pinsForChart(
   coin: string,
   timeframe: string,
 ): LockedEntryPattern[] {
-  return pins.filter((p) => p.coin === coin && p.timeframe === timeframe);
+  const onChart = pins.filter((p) => p.coin === coin && p.timeframe === timeframe);
+  return onChart
+    .slice()
+    .sort((a, b) => Date.parse(b.pinnedAt) - Date.parse(a.pinnedAt))
+    .slice(0, 1);
 }
 
 export function withoutChartPins(
@@ -61,6 +68,10 @@ export function withoutChartPins(
   timeframe: string,
 ): LockedEntryPattern[] {
   return pins.filter((p) => p.coin !== coin || p.timeframe !== timeframe);
+}
+
+export function withoutCoinPins(pins: LockedEntryPattern[], coin: string): LockedEntryPattern[] {
+  return pins.filter((p) => p.coin !== coin);
 }
 
 export function storageKeyForWallet(wallet: string): string {

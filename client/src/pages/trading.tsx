@@ -303,7 +303,7 @@ export default function Trading({ visible = true }: TradingProps) {
       if (pinned) {
         toast({
           title: "Entry pattern locked",
-          description: `${featured.patternName} stays on ${coin} ${chartInterval} until you remove it.`,
+          description: `${featured.patternName} stays faint on ${coin} ${chartInterval} until you close the trade.`,
         });
       }
     },

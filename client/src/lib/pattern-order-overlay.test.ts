@@ -78,8 +78,40 @@ describe("educational levels", () => {
       sketch,
     } as unknown as ComponentProps<typeof PatternAiOutline>));
     expect(svg).toContain('data-testid="pattern-ai-outline-trade"');
-    expect(svg).toContain("rgba(250, 204, 21, 0.95)");
-    expect(svg).toContain('x1="0"');
+    expect(svg).toContain("rgba(250, 204, 21, 0.28)");
+    expect(svg).toContain("opacity-[0.42]");
+    expect(svg).not.toContain("data-level-label");
+    expect(svg).not.toContain('data-role="target"');
+  });
+
+  it("hides forming Entry/TP/SL rails when a live position already owns those lines", () => {
+    const svg = draw(false);
+    const quiet = renderToStaticMarkup(createElement(PatternAiOutline, {
+      ...( {
+        chartRef: { current: { timeScale: () => ({
+          width: () => 600, timeToIndex: () => 32, timeToCoordinate: () => 320,
+          logicalToCoordinate: (i: number) => i * 10,
+        }) } },
+        seriesRef: { current: { priceToCoordinate: (p: number) => 1200 - p * 10 } },
+        paneRef: { current: { clientWidth: 660 } },
+        candles: [{ t: 1_700_000_000 * 1000, h: 101, l: 99 }],
+        hideLevels: true,
+        sketch: {
+          lines: [
+            { a: { time: 1_700_000_000, price: 100 }, b: { time: 1_700_000_060, price: 102 }, role: "channel" as const },
+            { a: { time: 1_700_000_060, price: 102 }, b: { time: 1_700_000_540, price: 106 }, role: "target" as const },
+          ],
+          levels: [
+            { price: 102, role: "entry" as const },
+            { price: 106, role: "tp" as const },
+            { price: 98, role: "sl" as const },
+          ],
+        },
+      } as unknown as ComponentProps<typeof PatternAiOutline> ),
+    }));
+    expect(svg).toContain("Entry 102");
+    expect(quiet).not.toContain("data-level-label");
+    expect(quiet).toContain('data-role="target"');
   });
 });
 
