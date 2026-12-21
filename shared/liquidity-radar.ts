@@ -52,7 +52,9 @@ export type StopPocket = {
 
 export type LiquidityBriefing = {
   push: "up" | "down" | "two-sided";
+  squeezeCall: "short_squeeze" | "long_squeeze" | "none";
   headline: string;
+  readAloud: string;
   paragraphs: string[];
   sellStopsBelow: StopPocket[];
   buyStopsAbove: StopPocket[];
@@ -337,12 +339,28 @@ export function buildLiquidityBriefing(input: {
   const magnetUp = pockets.buyStopsAbove[0]?.price ?? nearestAskWall?.price ?? null;
   const magnetDown = pockets.sellStopsBelow[0]?.price ?? nearestBidWall?.price ?? null;
 
+  const squeezeCall: LiquidityBriefing["squeezeCall"] =
+    push === "up" ? "short_squeeze" : push === "down" ? "long_squeeze" : squeeze === "balanced" ? "none" : squeeze;
+
   const headline =
-    push === "up" && magnetUp != null
-      ? `Likely push up toward ${formatLevel(magnetUp)}`
-      : push === "down" && magnetDown != null
-        ? `Likely push down toward ${formatLevel(magnetDown)}`
-        : "Two-sided book — no clean push yet";
+    squeezeCall === "short_squeeze" && magnetUp != null
+      ? `Short squeeze — likely push UP toward ${formatLevel(magnetUp)}`
+      : squeezeCall === "long_squeeze" && magnetDown != null
+        ? `Long squeeze — likely push DOWN toward ${formatLevel(magnetDown)}`
+        : "No clean squeeze — two-sided hunt";
+
+  const readAloud =
+    squeezeCall === "short_squeeze"
+      ? `They're hunting the shorts. Path of least resistance is UP` +
+        (magnetUp != null ? ` into ${formatLevel(magnetUp)}` : "") +
+        `. Offers ${askThin ? "are thinning" : "are the first supply"}. ` +
+        (nearestBidWall ? `As long as the bid at ${formatLevel(nearestBidWall.price)} holds, that squeeze can run. If that bid pulls, the read is dead.` : "If bids pull, stand down.")
+      : squeezeCall === "long_squeeze"
+        ? `They're hunting the longs. Path of least resistance is DOWN` +
+          (magnetDown != null ? ` into ${formatLevel(magnetDown)}` : "") +
+          `. Bids ${bidThin ? "are getting eaten" : "are the last defence"}. ` +
+          (nearestAskWall ? `As long as offers at ${formatLevel(nearestAskWall.price)} hold, that squeeze can run. If those offers pull and buyers lift, the read is dead.` : "If offers pull, stand down.")
+        : `No clean squeeze yet. Liquidity sits on both sides. Wait for a wall to thin or pull before calling the push.`;
 
   const paragraphs: string[] = [];
   paragraphs.push(
@@ -401,7 +419,9 @@ export function buildLiquidityBriefing(input: {
 
   return {
     push,
+    squeezeCall,
     headline,
+    readAloud,
     paragraphs,
     sellStopsBelow: pockets.sellStopsBelow,
     buyStopsAbove: pockets.buyStopsAbove,

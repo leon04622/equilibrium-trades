@@ -108,7 +108,9 @@ describe("buildLiquidityRadar", () => {
     expect(report.events.some((e) => e.kind === "ask_sweep")).toBe(true);
     expect(report.nearestAskWall?.status).toBe("imminent");
     expect(report.briefing.push).toBe("up");
-    expect(report.briefing.headline.toLowerCase()).toContain("push up");
+    expect(report.briefing.squeezeCall).toBe("short_squeeze");
+    expect(report.briefing.headline.toLowerCase()).toContain("short squeeze");
+    expect(report.briefing.readAloud.toLowerCase()).toContain("hunting the shorts");
     expect(report.briefing.paragraphs.join(" ")).toMatch(/stop/i);
   });
 });
