@@ -80,7 +80,7 @@ const toolsNavItems = [
     badgeVariant: "secondary" as const,
   },
   {
-    title: "Liquidity Radar",
+    title: "Liquidity report",
     url: "/liquidity",
     icon: Radar,
     badge: "Live",

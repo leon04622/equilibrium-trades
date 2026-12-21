@@ -67,7 +67,7 @@ const PAGE_META: Array<{ match: (pathname: string) => boolean; title: string; su
   { match: (pathname) => pathname.startsWith("/videos"), title: "Educational Vault", subtitle: "Premium lessons and walkthroughs for subscribed members." },
   { match: (pathname) => pathname.startsWith("/signals"), title: "AI Signals", subtitle: "Review live pattern opportunities with more context." },
   { match: (pathname) => pathname.startsWith("/heatmap"), title: "Heatmap", subtitle: "Track liquidity and hidden pressure across the book." },
-  { match: (pathname) => pathname.startsWith("/liquidity"), title: "Liquidity Radar", subtitle: "Sweeps, squeeze pressure, and resting levels before they hit." },
+  { match: (pathname) => pathname.startsWith("/liquidity"), title: "Liquidity report", subtitle: "A live reading of where resting orders and inferred stops may push price." },
   { match: (pathname) => pathname.startsWith("/journal"), title: "Journal", subtitle: "Review decisions and reinforce disciplined execution." },
   { match: (pathname) => pathname.startsWith("/portfolio"), title: "Portfolio", subtitle: "Keep balances, exposure, and performance in view." },
   { match: (pathname) => pathname.startsWith("/funding"), title: "Funding", subtitle: "Deposit and withdraw from one dedicated transaction screen." },
@@ -237,6 +237,7 @@ function TradingLayout() {
                 <Route path="/signals" element={<Signals />} />
                 <Route path="/heatmap" element={<Heatmap />} />
                 <Route path="/liquidity" element={<LiquidityRadar />} />
+                <Route path="/liquidity-report" element={<LiquidityRadar />} />
                 <Route path="/videos" element={<EducationalVault />} />
                 <Route path="/docs" element={<Docs />} />
                 <Route path="/guide/deposit" element={<DepositGuide />} />

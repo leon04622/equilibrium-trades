@@ -27,6 +27,14 @@ describe("stickyPriceWindow", () => {
     expect(moved.minPrice).not.toBe(first.minPrice);
     expect(moved.minPrice).toBeCloseTo(101.2 * 0.99, 5);
   });
+
+  it("fits the Y axis to the live book instead of a wide percent of mid", () => {
+    const book = snap(1, 100, 99.4, 100.6);
+    const win = stickyPriceWindow(100, 0.02, null, book);
+    expect(win.maxPrice - win.minPrice).toBeLessThan(4);
+    expect(win.minPrice).toBeLessThan(99.4);
+    expect(win.maxPrice).toBeGreaterThan(100.6);
+  });
 });
 
 describe("buildHeatmapFromSnapshots", () => {

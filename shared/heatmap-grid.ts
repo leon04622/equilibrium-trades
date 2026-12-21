@@ -34,30 +34,58 @@ export type StickyPriceWindow = {
   maxPrice: number;
 };
 
+/** Visible book min/max plus a little pad — Bookmap zooms to depth, not a % of mid. */
+export function bookFittedWindow(
+  snapshot: OrderBookSnapshot,
+  midPrice: number,
+  rangePct: number,
+): StickyPriceWindow {
+  const prices = [
+    ...snapshot.bids.map((l) => l.price),
+    ...snapshot.asks.map((l) => l.price),
+  ].filter((p) => p > 0);
+  let min = prices.length ? Math.min(...prices) : midPrice * 0.997;
+  let max = prices.length ? Math.max(...prices) : midPrice * 1.003;
+  if (!(max > min)) {
+    min = midPrice * 0.997;
+    max = midPrice * 1.003;
+  }
+  const span = max - min;
+  const pad = span * (0.04 + Math.max(0.003, Math.min(0.05, rangePct)) * 6);
+  return { minPrice: min - pad, maxPrice: max + pad };
+}
+
 /** Keep the Y axis still like Bookmap until mid walks near the edge or zoom changes. */
 export function stickyPriceWindow(
   midPrice: number,
   rangePct: number,
   prev: StickyPriceWindow | null,
+  snapshot?: OrderBookSnapshot | null,
 ): StickyPriceWindow {
-  const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
-  const desiredMin = midPrice * (1 - clampedRange);
-  const desiredMax = midPrice * (1 + clampedRange);
-  if (!prev) return { minPrice: desiredMin, maxPrice: desiredMax };
+  const desired = snapshot
+    ? bookFittedWindow(snapshot, midPrice, rangePct)
+    : (() => {
+        const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
+        return {
+          minPrice: midPrice * (1 - clampedRange),
+          maxPrice: midPrice * (1 + clampedRange),
+        };
+      })();
+  if (!prev) return desired;
 
   const prevSpan = prev.maxPrice - prev.minPrice;
-  const desiredSpan = desiredMax - desiredMin;
-  if (prevSpan <= 0 || Math.abs(prevSpan - desiredSpan) / desiredSpan > 0.12) {
-    return { minPrice: desiredMin, maxPrice: desiredMax };
+  const desiredSpan = desired.maxPrice - desired.minPrice;
+  if (prevSpan <= 0 || Math.abs(prevSpan - desiredSpan) / desiredSpan > 0.28) {
+    return desired;
   }
 
-  const innerLow = prev.minPrice + prevSpan * 0.22;
-  const innerHigh = prev.maxPrice - prevSpan * 0.22;
+  const innerLow = prev.minPrice + prevSpan * 0.18;
+  const innerHigh = prev.maxPrice - prevSpan * 0.18;
   if (midPrice >= innerLow && midPrice <= innerHigh) {
     return prev;
   }
 
-  return { minPrice: desiredMin, maxPrice: desiredMax };
+  return desired;
 }
 
 export function parseOrderBookLevels(
@@ -99,7 +127,7 @@ export function buildHeatmapFromSnapshots(
   const midPrice = midFromSnapshot(latest);
   if (midPrice <= 0) return { heatmap: [], meta: null };
 
-  const window = stickyPriceWindow(midPrice, rangePct, sticky);
+  const window = stickyPriceWindow(midPrice, rangePct, sticky, latest);
   const minPrice = window.minPrice;
   const maxPrice = window.maxPrice;
   const binSize = (maxPrice - minPrice) / PRICE_BINS;

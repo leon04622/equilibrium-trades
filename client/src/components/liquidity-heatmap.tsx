@@ -62,6 +62,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
   const maxHistoryFrames = 300;
   const isLive = scrollPosition >= 95;
   const lastSnapshotTimeRef = useRef(0);
+  const cssSizeRef = useRef({ w: 0, h: 0 });
 
   const {
     connected: feedConnected,
@@ -148,8 +149,10 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const width = canvas.width;
-    const height = canvas.height;
+    const width = cssSizeRef.current.w || canvas.clientWidth;
+    const height = cssSizeRef.current.h || canvas.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const meta = gridMeta;
     const heatEnd = plotRightEdge(width);
 
@@ -237,6 +240,27 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       ctx.arc(orderX, orderY, bubbleSize, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
+    }
+
+    const prints = [...recentTrades].sort((a, b) => a.timestamp - b.timestamp);
+    if (prints.length >= 2) {
+      ctx.strokeStyle = "rgba(245, 197, 24, 0.92)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      let started = false;
+      for (const t of prints) {
+        if (t.price < meta.minPrice || t.price > meta.maxPrice) continue;
+        const x = timeToX(t.timestamp, minTime, maxTime, width);
+        const y = priceToY(t.price, meta, height);
+        if (x < BOOKMAP_PAD.left || x > heatEnd) continue;
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      if (started) ctx.stroke();
     }
 
     // Current order book (COB) — Bookmap-style histogram at the right of heat
@@ -388,8 +412,14 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     const resizeObserver = new ResizeObserver(() => {
       const parent = canvas.parentElement;
       if (parent) {
-        canvas.width = parent.clientWidth;
-        canvas.height = parent.clientHeight;
+        const dpr = window.devicePixelRatio || 1;
+        const w = parent.clientWidth;
+        const h = parent.clientHeight;
+        cssSizeRef.current = { w, h };
+        canvas.width = Math.max(1, Math.floor(w * dpr));
+        canvas.height = Math.max(1, Math.floor(h * dpr));
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
         drawHeatmap();
       }
     });

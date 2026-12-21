@@ -3,6 +3,7 @@ import {
   annotateWallEvolution,
   buildLiquidityRadar,
   detectWalls,
+  nearbyRoundLevels,
   scoreSqueeze,
   type LiquidityWall,
   type VenueFunding,
@@ -106,5 +107,17 @@ describe("buildLiquidityRadar", () => {
     });
     expect(report.events.some((e) => e.kind === "ask_sweep")).toBe(true);
     expect(report.nearestAskWall?.status).toBe("imminent");
+    expect(report.briefing.push).toBe("up");
+    expect(report.briefing.headline.toLowerCase()).toContain("push up");
+    expect(report.briefing.paragraphs.join(" ")).toMatch(/stop/i);
+  });
+});
+
+describe("nearbyRoundLevels", () => {
+  it("places round magnets above and below mid", () => {
+    const levels = nearbyRoundLevels(45123, 2);
+    expect(levels.some((p) => p > 45123)).toBe(true);
+    expect(levels.some((p) => p < 45123)).toBe(true);
+    expect(levels.every((p) => p % 100 === 0)).toBe(true);
   });
 });

@@ -93,13 +93,13 @@ function RadarContent() {
           <Radar className="h-6 w-6 text-cyan-400" />
           <div>
             <h1 className="flex items-center gap-2 font-display text-lg font-bold">
-              Liquidity Radar
+              Liquidity report
               <Badge variant="outline" className="border-cyan-400/40 bg-cyan-400/10 text-[10px] text-cyan-300">
-                Sweeps · Squeezes
+                Live reading
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Hyperliquid book + OI/funding, plus Binance / Bybit / OKX crowding — refreshed every few seconds.
+              Where the tape is likely to be pushed next, from resting orders and inferred stop-loss pockets. Refreshes every few seconds.
             </p>
           </div>
         </div>
@@ -157,27 +157,85 @@ function RadarContent() {
           <Card className="border-cyan-400/20 bg-gradient-to-br from-cyan-400/5 to-transparent">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center justify-between text-base">
-                <span>What is coming</span>
+                <span data-testid="liquidity-briefing-headline">
+                  {radarQuery.isError
+                    ? "Feed unavailable"
+                    : report?.briefing.headline ?? "Reading the book…"}
+                </span>
                 <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
                   <Activity className="h-3.5 w-3.5" />
                   {payload?.sources.hyperliquid ? "HL live" : "HL waiting"}
                   {payload?.sources.binance ? " · Binance" : ""}
                   {payload?.sources.bybit ? " · Bybit" : ""}
                   {payload?.sources.okx ? " · OKX" : ""}
-                  {ageSec != null ? ` · ${ageSec}s` : ""}
+                  {ageSec != null ? ` · ${ageSec}s ago` : ""}
                 </span>
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-sm leading-relaxed" data-testid="radar-summary">
+            <CardContent className="space-y-4">
+              <p className="text-sm leading-relaxed text-muted-foreground" data-testid="radar-summary">
                 {radarQuery.isError
-                  ? "Could not reach the radar feed."
-                  : report?.summary ?? "Reading the book…"}
+                  ? "Could not reach the liquidity feed."
+                  : "This is a briefing, not a signal. Private stop orders are not visible — pockets below are inferred from the book and crowding."}
               </p>
-              <div className="space-y-2">
-                {(report?.events ?? []).length === 0 && (
-                  <p className="text-xs text-muted-foreground">No sweep or squeeze alert on this print. Walls below still show where size sits.</p>
+              <div
+                className={cn(
+                  "rounded-xl border px-3 py-2 text-sm font-medium",
+                  report?.briefing.push === "up"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                    : report?.briefing.push === "down"
+                      ? "border-red-500/40 bg-red-500/10 text-red-200"
+                      : "border-border bg-background/50 text-foreground",
                 )}
+                data-testid="liquidity-briefing-push"
+              >
+                {report?.briefing.push === "up"
+                  ? "Bias: push up"
+                  : report?.briefing.push === "down"
+                    ? "Bias: push down"
+                    : "Bias: two-sided"}
+              </div>
+              <article className="space-y-3 text-[15px] leading-relaxed" data-testid="liquidity-briefing">
+                {(report?.briefing.paragraphs ?? []).map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+              </article>
+              {report?.briefing.watch ? (
+                <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-amber-100">
+                  {report.briefing.watch}
+                </p>
+              ) : null}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-red-300">Sell stops below (longs)</p>
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {(report?.briefing.sellStopsBelow ?? []).map((pocket) => (
+                      <li key={pocket.price}>
+                        <span className="font-mono">{formatPx(pocket.price)}</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">{pocket.reason}</span>
+                      </li>
+                    ))}
+                    {(report?.briefing.sellStopsBelow ?? []).length === 0 && (
+                      <li className="text-xs text-muted-foreground">No clear sell-stop pocket yet.</li>
+                    )}
+                  </ul>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">Buy stops above (shorts)</p>
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {(report?.briefing.buyStopsAbove ?? []).map((pocket) => (
+                      <li key={pocket.price}>
+                        <span className="font-mono">{formatPx(pocket.price)}</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">{pocket.reason}</span>
+                      </li>
+                    ))}
+                    {(report?.briefing.buyStopsAbove ?? []).length === 0 && (
+                      <li className="text-xs text-muted-foreground">No clear buy-stop pocket yet.</li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+              <div className="space-y-2">
                 {(report?.events ?? []).map((event, i) => (
                   <div
                     key={`${event.kind}-${i}`}
