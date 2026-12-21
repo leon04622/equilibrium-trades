@@ -154,7 +154,7 @@ interface TradingContextType {
   isClosingPosition: boolean;
   connect: (address?: string) => void;
   disconnect: () => void;
-  closePosition: (positionId: string) => Promise<{ success: boolean; error?: string }>;
+  closePosition: (positionId: string, size?: number) => Promise<{ success: boolean; error?: string }>;
   cancelHLOrder: (coin: string, oid: number) => Promise<{ success: boolean; error?: string }>;
   placeTPSL: (
     coin: string,
@@ -710,7 +710,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
     setHlAccountFetchError(null);
   }, []);
 
-  const closePosition = useCallback(async (positionId: string): Promise<{ success: boolean; error?: string }> => {
+  const closePosition = useCallback(async (positionId: string, size?: number): Promise<{ success: boolean; error?: string }> => {
     const position = positions.find(p => p.id === positionId);
     if (!position) {
       return { success: false, error: "Position not found" };
@@ -719,14 +719,22 @@ export function TradingProvider({ children }: { children: ReactNode }) {
     if (!signer) {
       return { success: false, error: "Wallet not connected" };
     }
+
+    const closeSize =
+      size != null && Number.isFinite(size) && size > 0 ? Math.min(size, position.size) : position.size;
+    if (!(closeSize > 0)) {
+      return { success: false, error: "Close size must be greater than 0." };
+    }
+    const closedAll = closeSize + 1e-12 >= position.size;
+    const fraction = position.size > 0 ? closeSize / position.size : 1;
     
     setIsClosingPosition(true);
     try {
-      // Close position on the exchange by placing opposite market order with reduceOnly
+      // Close (or reduce) on the exchange: opposite market order with reduceOnly
       const result = await hlClosePosition(
         signer,
         position.coin,
-        position.size,
+        closeSize,
         position.side === "long"
       );
       
@@ -736,20 +744,25 @@ export function TradingProvider({ children }: { children: ReactNode }) {
       
       // Record the trade
       const exitPrice = result.avgPrice || position.markPrice;
-      const realizedPnl = position.unrealizedPnl;
-      const fee = position.size * position.markPrice * 0.001;
+      const realizedPnl = position.unrealizedPnl * fraction;
+      const fee = closeSize * position.markPrice * 0.001;
       
       const tradeRecord: TradeRecord = {
         id: `trade-${Date.now()}`,
         coin: position.coin,
         side: position.side === "long" ? "sell" : "buy",
-        size: position.size,
+        size: closeSize,
         price: exitPrice,
         pnl: realizedPnl,
         fee: fee,
         timestamp: new Date(),
       };
       setTradeHistory(th => [tradeRecord, ...th]);
+
+      if (!closedAll) {
+        await refreshAccount();
+        return { success: true };
+      }
       
       // Auto-grade the trade (use real TP/SL trigger orders when present)
       try {

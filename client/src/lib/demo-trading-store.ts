@@ -124,8 +124,33 @@ export function placeDemoTrade(input: {
   return result;
 }
 
-export function flattenDemoTrade(id: string, mark: number): ReturnType<typeof closeDemoPosition> {
-  const result = closeDemoPosition(loadDemoAccount(), id, mark);
+export function flattenDemoTrade(
+  id: string,
+  mark: number,
+  size?: number,
+): ReturnType<typeof closeDemoPosition> {
+  const account = loadDemoAccount();
+  const pos = account.positions.find((p) => p.id === id);
+  if (!pos) return { ok: false, error: "Demo position not found." };
+  const closeSize =
+    size != null && Number.isFinite(size) && size > 0 ? Math.min(size, pos.size) : pos.size;
+  if (closeSize + 1e-12 < pos.size) {
+    const reduced = openDemoPosition(account, {
+      coin: pos.coin,
+      side: pos.side === "long" ? "short" : "long",
+      size: closeSize,
+      price: mark > 0 ? mark : pos.entry,
+      leverage: pos.leverage,
+    });
+    if (!reduced.ok) return reduced;
+    saveDemoAccount(reduced.account);
+    const pnl =
+      reduced.account.closed[0] && reduced.account.closed[0].id.startsWith(pos.id)
+        ? reduced.account.closed[0].pnl
+        : 0;
+    return { ok: true, account: reduced.account, pnl };
+  }
+  const result = closeDemoPosition(account, id, mark);
   if (result.ok) saveDemoAccount(result.account);
   return result;
 }

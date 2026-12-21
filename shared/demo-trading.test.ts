@@ -36,6 +36,24 @@ describe("demo trading", () => {
     expect(opened.ok).toBe(false);
   });
 
+  it("partial close leaves the rest of the demo position", () => {
+    const opened = openDemoPosition(emptyDemoAccount(), {
+      coin: "ETH",
+      side: "long",
+      size: 2,
+      price: 100,
+      leverage: 5,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const reduced = closeDemoPosition(opened.account, opened.position.id, 110, undefined, 0.5);
+    expect(reduced.ok).toBe(true);
+    if (!reduced.ok) return;
+    expect(reduced.account.positions).toHaveLength(1);
+    expect(reduced.account.positions[0]?.size).toBeCloseTo(1.5);
+    expect(reduced.pnl).toBeGreaterThan(4);
+  });
+
   it("realises PnL on close", () => {
     const opened = openDemoPosition(emptyDemoAccount(), {
       coin: "ETH",

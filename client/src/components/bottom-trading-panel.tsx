@@ -18,6 +18,8 @@ import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { useDemoAccountState } from "@/lib/use-demo-chart-overlay";
 import { flattenDemoTrade, setDemoTpsl } from "@/lib/demo-trading-store";
 import { sameMarketCoin } from "@/lib/utils";
+import { SizePercentBar } from "@/components/size-percent-bar";
+import { getCoinSzDecimals, roundSizeToSzDecimals } from "@/lib/hyperliquid-client";
 
 interface BottomTradingPanelProps {
   coin?: string;
@@ -68,6 +70,9 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
   const [tpPrice, setTpPrice] = useState("");
   const [slPrice, setSlPrice] = useState("");
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
+  const [closeDialog, setCloseDialog] = useState<{ pos: Position; pct: number } | null>(null);
+  const closeDialogRef = useRef(closeDialog);
+  closeDialogRef.current = closeDialog;
   const [shareOpen, setShareOpen] = useState(false);
   const [sharePosition, setSharePosition] = useState<SharePositionSnapshot | null>(null);
   /** Blocks accidental Market-close when TP/SL dialog dismiss steals the click (Radix unmount before mouseup). */
@@ -128,35 +133,69 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
     setShareOpen(true);
   };
 
-  const handleClosePosition = async (pos: Position) => {
+  const openCloseDialog = (pos: Position) => {
     if (suppressPositionCloseRef.current) return;
+    setCloseDialog({ pos, pct: 100 });
+  };
+
+  const handleConfirmClose = async () => {
+    const snap = closeDialogRef.current;
+    if (!snap) return;
+    const pos = snap.pos;
+    const pct = Math.min(100, Math.max(0, snap.pct));
+    if (!(pct > 0)) {
+      toast({ title: "Invalid size", description: "Drag the bar above 0% to close.", variant: "destructive" });
+      return;
+    }
+    let closeSize = Number((pos.size * (pct / 100)).toFixed(8));
+    if (!pos.isDemo) {
+      try {
+        const decimals = await Promise.race([
+          getCoinSzDecimals(pos.coin),
+          new Promise<never>((_, reject) => {
+            window.setTimeout(() => reject(new Error("sz-decimals-timeout")), 2000);
+          }),
+        ]);
+        closeSize = roundSizeToSzDecimals(closeSize, decimals);
+      } catch {
+        /* keep local rounding if meta is slow */
+      }
+    }
+    if (!(closeSize > 0)) {
+      toast({ title: "Invalid size", description: "Close size rounds to 0 for this market.", variant: "destructive" });
+      return;
+    }
     setClosingPositionId(pos.id);
     if (pos.isDemo) {
       const mark = demoMarks[pos.coin] || pos.markPrice || pos.entryPrice;
-      const result = flattenDemoTrade(pos.id, mark);
+      const result = flattenDemoTrade(pos.id, mark, closeSize);
       setClosingPositionId(null);
+      setCloseDialog(null);
       if (result.ok) {
+        const closedAll = closeSize + 1e-12 >= pos.size;
         toast({
-          title: "Demo position closed",
-          description: `${pos.coin} ${pos.side} closed at market · paper only`,
+          title: closedAll ? "Demo position closed" : "Demo position reduced",
+          description: `${closeSize} ${pos.coin} ${pos.side} at market · paper only`,
         });
       } else {
         toast({ title: "Close Failed", description: result.error, variant: "destructive" });
       }
       return;
     }
-    const result = await closePosition(pos.id);
+    const result = await closePosition(pos.id, closeSize);
     setClosingPositionId(null);
+    setCloseDialog(null);
     if (result.success) {
-      toast({ 
-        title: "Position Closed", 
-        description: `${pos.coin} ${pos.side} position closed at market` 
+      const closedAll = closeSize + 1e-12 >= pos.size;
+      toast({
+        title: closedAll ? "Position Closed" : "Position reduced",
+        description: `${closeSize} ${pos.coin} ${pos.side} at market`,
       });
     } else {
-      toast({ 
-        title: "Close Failed", 
-        description: result.error || "Failed to close position", 
-        variant: "destructive" 
+      toast({
+        title: "Close Failed",
+        description: result.error || "Failed to close position",
+        variant: "destructive",
       });
     }
   };
@@ -446,7 +485,7 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
               formatSize={formatSize}
               getTPSLDisplay={getTPSLDisplay}
               onEditTPSL={openTPSLDialog}
-              onClosePosition={handleClosePosition}
+              onClosePosition={openCloseDialog}
               onSharePosition={openShareDialog}
               isClosingPosition={isClosingPosition}
               closingPositionId={closingPositionId}
@@ -699,6 +738,61 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
               TP/SL orders are reduce-only and apply to the full position size.
             </p>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={closeDialog != null}
+        onOpenChange={(open) => {
+          if (!open && !isClosingPosition) setCloseDialog(null);
+        }}
+      >
+        <DialogContent className="max-w-sm" data-testid="dialog-close-position">
+          <DialogHeader>
+            <DialogTitle>
+              Close {closeDialog?.pos.coin} {closeDialog?.pos.side === "long" ? "Long" : "Short"}
+            </DialogTitle>
+          </DialogHeader>
+          {closeDialog && (
+            <div className="space-y-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Position</span>
+                <span className="font-mono">{formatSize(closeDialog.pos.size)} {closeDialog.pos.coin}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Closing</span>
+                <span className="font-mono">
+                  {formatSize(closeDialog.pos.size * (closeDialog.pct / 100))} ({Math.round(closeDialog.pct)}%)
+                </span>
+              </div>
+              <SizePercentBar
+                value={closeDialog.pct}
+                onChange={(pct) => setCloseDialog((cur) => (cur ? { ...cur, pct } : cur))}
+                testId="slider-close-percent"
+                tickTestIdPrefix="close-pct"
+              />
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isClosingPosition}
+              onClick={() => setCloseDialog(null)}
+              data-testid="button-cancel-close"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-destructive hover:bg-destructive/90"
+              disabled={isClosingPosition || !closeDialog || closeDialog.pct <= 0}
+              onClick={() => void handleConfirmClose()}
+              data-testid="button-confirm-close"
+            >
+              {isClosingPosition ? "Closing..." : closeDialog && closeDialog.pct < 100 ? "Confirm reduce" : "Confirm close"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

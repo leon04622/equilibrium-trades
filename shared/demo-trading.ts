@@ -291,15 +291,51 @@ export function applyDemoStops(
   return acc;
 }
 
+/** `size` smaller than the position reduces it (Hyperliquid close slider). Omit to flatten. */
 export function closeDemoPosition(
   account: DemoAccount,
   positionId: string,
   mark: number,
   now = new Date().toISOString(),
+  size?: number,
 ): { ok: true; account: DemoAccount; pnl: number } | { ok: false; error: string } {
   const pos = account.positions.find((p) => p.id === positionId);
   if (!pos) return { ok: false, error: "Demo position not found." };
   const px = mark > 0 ? mark : pos.entry;
+  const closeSize =
+    size != null && Number.isFinite(size) && size > 0 ? Math.min(size, pos.size) : pos.size;
+  if (!(closeSize > 0)) return { ok: false, error: "Close size must be greater than 0." };
+
+  if (closeSize + 1e-12 < pos.size) {
+    const pnlGross =
+      pos.side === "long" ? closeSize * (px - pos.entry) : closeSize * (pos.entry - px);
+    const fee = demoFee(closeSize * px);
+    const pnl = pnlGross - fee;
+    const released = pos.margin * (closeSize / pos.size);
+    const remainSize = pos.size - closeSize;
+    const remainMargin = pos.margin - released;
+    const closedRow: DemoClosedTrade = {
+      ...pos,
+      id: `${pos.id}_partial_${now}`,
+      size: closeSize,
+      margin: released,
+      exit: px,
+      pnl,
+      closedAt: now,
+    };
+    return {
+      ok: true,
+      pnl,
+      account: {
+        cash: account.cash + released + pnl,
+        positions: account.positions.map((p) =>
+          p.id === pos.id ? { ...pos, size: remainSize, margin: remainMargin } : p,
+        ),
+        closed: [closedRow, ...account.closed].slice(0, 80),
+      },
+    };
+  }
+
   const pnl = unrealizedPnl(pos, px) - demoFee(pos.size * px);
   return {
     ok: true,
