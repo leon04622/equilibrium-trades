@@ -28,6 +28,7 @@ export function EducationalTip({ tips }: EducationalTipProps) {
                 size="icon"
                 className="h-6 w-6 text-muted-foreground hover:text-foreground"
                 onClick={() => setDismissed(true)}
+                aria-label="Dismiss trading tip"
                 data-testid="button-dismiss-tip"
               >
                 <X className="h-3 w-3" />
@@ -42,12 +43,15 @@ export function EducationalTip({ tips }: EducationalTipProps) {
                   {tips.map((_, i) => (
                     <button
                       key={i}
+                      type="button"
                       className={`h-1.5 rounded-full transition-all ${
                         i === currentTip 
                           ? "w-4 bg-primary" 
                           : "w-1.5 bg-primary/30 hover:bg-primary/50"
                       }`}
                       onClick={() => setCurrentTip(i)}
+                      aria-label={`Show trading tip ${i + 1} of ${tips.length}`}
+                      aria-current={i === currentTip ? "true" : undefined}
                       data-testid={`tip-indicator-${i}`}
                     />
                   ))}
