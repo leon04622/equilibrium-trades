@@ -16,7 +16,7 @@ function getWorker(): Worker | null {
   }
 }
 
-/** USDT SMA 21/200 (Crypto Lifer); prefers background worker when available. */
+/** USDT SMA 21/200 (Equilibrium); prefers background worker when available. */
 export function computeSmmaSeries(
   closes: number[],
   times: Time[],

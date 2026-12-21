@@ -134,7 +134,7 @@ export async function analyzePatterns(
         { role: "system", content: PATTERN_DETECTION_PROMPT },
         { 
           role: "user", 
-          content: `Analyze this Binance USDT market data for ${symbol} on the ${timeframe} timeframe (Crypto Lifer 21/200 SMA context; do not use USDC).
+          content: `Analyze this Binance USDT market data for ${symbol} on the ${timeframe} timeframe (Equilibrium 21/200 SMA context; do not use USDC).
 
 Recent price data (last 50 candles close prices):
 ${JSON.stringify(closes.slice(-50))}
@@ -220,7 +220,7 @@ const EMPTY_MARKET: MarketCondition = {
   above5mSma200: false,
 };
 
-/** Live SMMA 21/200 from Binance USDT (Crypto Lifer), not Hyperliquid USDC. */
+/** Live SMMA 21/200 from Binance USDT, not Hyperliquid USDC. */
 export async function getMarketCondition(symbol: string): Promise<MarketCondition> {
   const coin = normalizeMarketCoin(symbol);
   if (!coin) {

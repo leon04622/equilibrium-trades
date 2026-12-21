@@ -27,7 +27,7 @@ const PREMIUM_FEATURES = [
   },
   {
     icon: Brain,
-    title: "AI Pattern Recognition",
+    title: "Market Scanner",
     description: "Real-time pattern detection with entry, SL & TP targets",
   },
   {

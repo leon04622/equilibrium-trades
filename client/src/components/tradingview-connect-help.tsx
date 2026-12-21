@@ -46,8 +46,8 @@ export function TradingViewConnectHelp({ open, onOpenChange, onRefreshChart, onS
             the frame looks stale.
           </p>
           <p>
-            <strong className="text-foreground">For full platform trading</strong> (orders, TP/SL, AI patterns),
-            switch to the <strong className="text-foreground">AI</strong> chart toggle above this panel.
+            <strong className="text-foreground">For full platform trading</strong> (orders, TP/SL, pattern overlays),
+            switch to the <strong className="text-foreground">Chart</strong> toggle above this panel.
           </p>
         </div>
 
@@ -73,7 +73,7 @@ export function TradingViewConnectHelp({ open, onOpenChange, onRefreshChart, onS
                 close();
               }}
             >
-              Switch to AI chart
+              Switch to Chart
             </Button>
           )}
           <Button type="button" variant="ghost" className="w-full" onClick={close}>

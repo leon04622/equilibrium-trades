@@ -1436,7 +1436,7 @@ export async function registerRoutes(
     }
   });
 
-  /** Binance USDT klines for 21/200 strategy overlay (Crypto Lifer USDT charts vs HL USDC). */
+  /** Binance USDT klines for 21/200 strategy overlay (USDT charts vs HL USDC). */
   app.get("/api/reference/usdt-candles/:coin", async (req: Request, res: Response) => {
     try {
       const interval = String(req.query.interval || "1m");

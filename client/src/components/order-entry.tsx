@@ -49,7 +49,7 @@ interface OrderEntryProps {
   onOrderSubmit?: (order: OrderSubmitPayload) => void;
   /** Display pair for the journal (e.g. BTC/USDT) */
   pairLabel?: string;
-  /** Best AI scanner pattern status for this symbol/timeframe — drives entry grade */
+  /** Best Market Scanner pattern status for this symbol/timeframe — drives entry grade */
   aiPatternStatus?: TradeJournalPatternStatus | null;
 }
 
@@ -449,6 +449,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         price: fillPrice,
         leverage,
         isSpot,
+        demo: demoOn,
       });
     } catch (err: any) {
       toast({ title: "Order Failed", description: err.message || "Transaction failed.", variant: "destructive" });
@@ -471,7 +472,8 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const demoEq = demoEquity(demoAccount, demoMarks);
 
   return (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex h-full min-h-0 flex-col">
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
       <div className="rounded-2xl border border-primary/15 bg-primary/5 p-3 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -698,13 +700,19 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
+    </div>
+
       <div
-        className="rounded-lg border bg-muted/25 px-3 py-2 text-[11px] space-y-1"
+        className="shrink-0 space-y-2 border-t bg-card p-3"
+        data-testid="trade-ticket-footer"
+      >
+      <div
+        className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-xs space-y-1.5"
         data-testid="pretrade-risk"
       >
         <div className="flex items-center justify-between">
-          <span className="font-medium text-foreground">Order value</span>
-          <span className="font-mono">{risk ? formatUsd(risk.notional) : "—"}</span>
+          <span className="font-semibold text-foreground">Trade calculator</span>
+          <span className="font-mono text-sm font-medium">{risk ? formatUsd(risk.notional) : "—"}</span>
         </div>
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground">Margin</span>
@@ -734,7 +742,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       </div>
 
       {/* Buy / Sell buttons */}
-      <div className="grid grid-cols-2 gap-2 pt-1">
+      <div className="grid grid-cols-2 gap-2">
         <Button
           className="h-11 rounded-xl font-semibold bg-bullish hover:bg-bullish/90 text-white shadow-lg shadow-emerald-500/10"
           onMouseEnter={() => setPreviewSide("long")}
@@ -776,6 +784,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
           </button>
         </p>
       )}
+      </div>
     </div>
   );
 }

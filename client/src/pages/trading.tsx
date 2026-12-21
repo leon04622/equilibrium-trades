@@ -25,6 +25,8 @@ import { cn } from "@/lib/utils";
 import { PoweredByHyperliquid } from "@/components/powered-by-hyperliquid";
 import { coinToTradingViewSymbol } from "@/lib/tradingview-symbol";
 import { persistTradingViewWorkspace } from "@/lib/tradingview-chart-url";
+import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
+import { pickFeaturedChartSignals, type PatternSketch } from "@shared/pattern-sketch";
 
 const LS_COIN = "eq_trading_coin";
 const LS_TF = "eq_trading_timeframe";
@@ -92,6 +94,7 @@ export default function Trading({ visible = true }: TradingProps) {
   const { openPaywall } = usePaywall();
   const { hasAccess, isConnected } = useSubscription();
   const { address: walletAddr } = useWallet();
+  const { pinOnFill } = useEntryPatternPins();
 
   const { pathname, search } = useLocation();
 
@@ -198,7 +201,7 @@ export default function Trading({ visible = true }: TradingProps) {
   const handleTradingViewUnavailable = useCallback(() => {
     switchToAiChart();
     toast({
-      title: "Switched to AI chart",
+      title: "Switched to Chart",
       description: "TradingView was unavailable for this market or browser, so the native chart was opened instead.",
     });
   }, [toast, switchToAiChart]);
@@ -265,8 +268,38 @@ export default function Trading({ visible = true }: TradingProps) {
           order.price > 0 ? order.price.toLocaleString() : "market"
         }${order.demo ? " · practice only" : ""}`,
       });
+
+      const eduPatterns = Array.isArray(eduPatternsRaw) ? eduPatternsRaw : [];
+      const featured = pickFeaturedChartSignals(
+        eduPatterns.filter(
+          (p: { coin?: string; timeframe?: string; sketch?: PatternSketch }) =>
+            p.coin === coin && p.timeframe === chartInterval && (p.sketch?.lines.length ?? 0) >= 2,
+        ),
+      )[0] as
+        | {
+            patternName: string;
+            bias: "bullish" | "bearish" | "neutral";
+            sketch: PatternSketch;
+          }
+        | undefined;
+      if (!featured?.sketch) return;
+      const pinned = pinOnFill({
+        coin,
+        timeframe: chartInterval,
+        side: isLong ? "long" : "short",
+        patternName: featured.patternName,
+        bias: featured.bias,
+        sketch: featured.sketch,
+        fillPrice: order.price,
+      });
+      if (pinned) {
+        toast({
+          title: "Entry pattern locked",
+          description: `${featured.patternName} stays on ${coin} ${chartInterval} until you remove it.`,
+        });
+      }
     },
-    [toast, displaySymbol],
+    [toast, displaySymbol, eduPatternsRaw, coin, chartInterval, pinOnFill],
   );
   const price = currentTicker ? parseFloat(currentTicker.markPx) : 0;
   const prevPrice = currentTicker ? parseFloat(currentTicker.prevDayPx) : price;
@@ -528,7 +561,7 @@ export default function Trading({ visible = true }: TradingProps) {
             <div className="flex flex-wrap items-center gap-2 md:gap-3 justify-end shrink-0">
               <div
                 className="flex items-center gap-2 md:gap-3 shrink-0"
-                title="AI = native venue candles + TP/SL. TV = embedded TradingView on this page (Connect account above chart)."
+                title="Chart = native candles + TP/SL. TV = embedded TradingView on this page."
               >
                 <div className="flex items-center gap-1.5">
                   <Switch
@@ -538,7 +571,7 @@ export default function Trading({ visible = true }: TradingProps) {
                     onCheckedChange={(on) => setChartEngine(on ? "hyperliquid" : "tradingview")}
                   />
                   <label htmlFor="chart-engine-ai" className="text-xs text-muted-foreground cursor-pointer">
-                    AI
+                    Chart
                   </label>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -565,10 +598,10 @@ export default function Trading({ visible = true }: TradingProps) {
                     <label
                       htmlFor="ai-chart-toggle"
                       className="text-xs text-muted-foreground cursor-pointer flex items-center gap-1"
-                      onClick={() => !canUseAIPatterns && openPaywall("AI Pattern Recognition")}
+                      onClick={() => !canUseAIPatterns && openPaywall("Market Scanner")}
                     >
                       <Brain className="h-3 w-3" />
-                      AI patterns
+                      Patterns
                       {!canUseAIPatterns && <Lock className="h-3 w-3 text-muted-foreground/60" />}
                     </label>
                   </div>
@@ -645,7 +678,7 @@ export default function Trading({ visible = true }: TradingProps) {
               )}
             </div>
 
-            {/* Desktop: Chart — always PatternChart so toggling AI mode never remounts the chart */}
+            {/* Desktop: Chart — always PatternChart so toggling Chart/TV never remounts the native pane */}
             <div className="hidden md:block flex-1 min-w-0 relative">
               {chartEngine === "hyperliquid" ? (
                 <PatternChart 
@@ -713,20 +746,21 @@ export default function Trading({ visible = true }: TradingProps) {
 
         {/* Right side - Order Entry Panel */}
         <div className={cn(
-          "border-l flex flex-col bg-card/30 hidden md:flex",
+          "border-l hidden min-h-0 flex-col bg-card/30 md:flex",
           chartEngine === "hyperliquid" ? "w-64 xl:w-72" : "w-72 xl:w-80",
         )}>
-          <div className="flex-1 overflow-y-auto">
-            <div className="p-3 space-y-3">
-              <OrderEntry 
-                coin={coin} 
-                currentPrice={price} 
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <OrderEntry
+                coin={coin}
+                currentPrice={price}
                 onOrderSubmit={handleOrderSubmit}
                 pairLabel={`${displaySymbol}/USDT`}
                 aiPatternStatus={aiPatternStatusForJournal}
               />
-              
-              <AccountEquity />
+            </div>
+            <div className="shrink-0 border-t p-3">
+              <AccountEquity compact />
             </div>
           </div>
         </div>
@@ -739,7 +773,7 @@ export default function Trading({ visible = true }: TradingProps) {
 
       {/* Mobile Order Entry Button - positioned above the collapsed bottom panel - hidden in fullscreen */}
       <div className={cn(
-        "md:hidden fixed bottom-12 right-3 z-50",
+        "md:hidden fixed bottom-24 right-3 z-[60]",
         isFullscreen && "hidden"
       )}>
         <Sheet>
@@ -756,16 +790,18 @@ export default function Trading({ visible = true }: TradingProps) {
             <SheetHeader className="pb-2">
               <SheetTitle className="text-center">Trade {displaySymbol}</SheetTitle>
             </SheetHeader>
-            <div className="overflow-y-auto h-full pb-8">
-              <div className="space-y-4 px-2">
-                <OrderEntry 
-                  coin={coin} 
-                  currentPrice={price} 
+            <div className="flex h-full min-h-0 flex-col pb-8">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <OrderEntry
+                  coin={coin}
+                  currentPrice={price}
                   onOrderSubmit={handleOrderSubmit}
                   pairLabel={`${displaySymbol}/USDT`}
                   aiPatternStatus={aiPatternStatusForJournal}
                 />
-                <AccountEquity />
+              </div>
+              <div className="shrink-0 px-2">
+                <AccountEquity compact />
               </div>
             </div>
           </SheetContent>

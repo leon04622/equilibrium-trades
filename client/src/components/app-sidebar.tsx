@@ -73,10 +73,10 @@ const learnNavItems = [
 
 const toolsNavItems = [
   {
-    title: "AI Signals",
+    title: "Market Scanner",
     url: "/signals",
     icon: Zap,
-    badge: "AI",
+    badge: "Live",
     badgeVariant: "secondary" as const,
   },
   {

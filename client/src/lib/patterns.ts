@@ -388,14 +388,14 @@ export const tradingPatterns: PatternDefinition[] = [
     iconName: "Sunset"
   },
 
-  // ── AI Signals (Equilibrium universal scanner) — same labels as PatternScannerUI ──
+  // ── Market Scanner (Equilibrium universal scanner) — same labels as PatternScannerUI ──
   {
     id: "smma-bullish-crossover",
     name: "21/200 SMMA Bullish Crossover",
     type: "continuation",
     direction: "bullish",
     description:
-      "Shown on AI Signals when the 21 SMMA crosses above the 200 SMMA on the scanned timeframe and price confirms above both averages — the core Equilibrium trend filter.",
+      "Shown on Market Scanner when the 21 SMMA crosses above the 200 SMMA on the scanned timeframe and price confirms above both averages — the core Equilibrium trend filter.",
     howToIdentify: [
       "Fresh bullish crossover of 21 vs 200 SMMA on the chart interval",
       "Price holding above both 21 and 200 for a tradeable read",
@@ -414,7 +414,7 @@ export const tradingPatterns: PatternDefinition[] = [
     type: "continuation",
     direction: "bearish",
     description:
-      "Shown on AI Signals when the 21 SMMA crosses below the 200 SMMA and the scanner flags bearish confirmation relative to both averages.",
+      "Shown on Market Scanner when the 21 SMMA crosses below the 200 SMMA and the scanner flags bearish confirmation relative to both averages.",
     howToIdentify: [
       "Fresh bearish crossover of 21 vs 200 SMMA",
       "Price weak relative to both averages until the scanner marks tradeable",
@@ -433,7 +433,7 @@ export const tradingPatterns: PatternDefinition[] = [
     type: "continuation",
     direction: "bullish",
     description:
-      "Apex geometric engine: strict pole + pivot flag on candles. Often labeled on AI Signals when the Apex scanner confirms a bull flag structure.",
+      "Apex geometric engine: strict pole + pivot flag on candles. Often labeled on Market Scanner when the Apex scanner confirms a bull flag structure.",
     howToIdentify: [
       "Strong impulse (pole) then tight downward or sideways drift (flag)",
       "Apex tier may show “High Probability — Trend Aligned” on 1m when 15m trend agrees",
@@ -451,7 +451,7 @@ export const tradingPatterns: PatternDefinition[] = [
     type: "continuation",
     direction: "bearish",
     description:
-      "Apex geometric bear flag — mirror of bull flag (Apex). Appears on AI Signals when the Apex engine scores a valid bearish continuation.",
+      "Apex geometric bear flag — mirror of bull flag (Apex). Appears on Market Scanner when the Apex engine scores a valid bearish continuation.",
     howToIdentify: [
       "Sharp sell pole then upward or sideways consolidation",
       "Scanner may mark high-probability when HTF trend and SMMA align",

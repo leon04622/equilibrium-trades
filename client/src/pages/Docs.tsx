@@ -21,7 +21,7 @@ export default function Docs() {
             </div>
             <h1 className="text-3xl font-bold font-display tracking-tight">Equilibrium Trading</h1>
             <p className="text-muted-foreground text-sm md:text-base max-w-2xl">
-              Live execution, AI pattern scanning, cleaner chart context, and a calmer workflow for learning,
+              Live execution, market scanning, cleaner chart context, and a calmer workflow for learning,
               scanning, and trading in one place.
             </p>
           </div>
@@ -39,7 +39,7 @@ export default function Docs() {
             and order execution in one workspace.
           </p>
           <p>
-            <strong className="text-foreground">AI Signals</strong> scans markets across multiple timeframes to surface
+            <strong className="text-foreground">Market Scanner</strong> scans markets across multiple timeframes to surface
             developing and developed chart structures like wedges, flags, triangles, doubles, and head-and-shoulders.
           </p>
           <p>
@@ -63,9 +63,9 @@ export default function Docs() {
         </CardHeader>
         <CardContent className="space-y-4 text-sm text-muted-foreground leading-relaxed">
           <p>
-            Charts use Binance <strong className="text-foreground">USDT</strong> candles and Crypto Lifer’s{" "}
-            <strong className="text-foreground">21 / 200 SMA</strong> (same as his TradingView LIFER_5ma, white 21 /
-            yellow 200). Hyperliquid is USDC-only for execution; strategy levels are never taken from USDC. When the
+            Charts use Binance <strong className="text-foreground">USDT</strong> candles and Equilibrium’s{" "}
+            <strong className="text-foreground">21 / 200 SMA</strong> (white 21 / yellow 200). Hyperliquid is USDC-only
+            for execution; strategy levels are never taken from USDC. When the
             faster line is above the slower line, the platform describes a stronger bullish environment; when it is
             below, the environment is more bearish.
           </p>
@@ -187,7 +187,7 @@ export default function Docs() {
             pattern, jump to the library to review it, and return to the same workflow without losing context.
           </p>
           <p>
-            <strong className="text-foreground">Educational, not prescriptive:</strong> AI signals and chart labels are
+            <strong className="text-foreground">Educational, not prescriptive:</strong> Scanner setups and chart labels are
             meant to help you read structure faster. They are there to support judgment, not replace it.
           </p>
         </CardContent>

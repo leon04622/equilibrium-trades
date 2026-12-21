@@ -39,7 +39,7 @@ export function observedPriceTick(candles: HyperliquidCandle[]): number {
   return 10 ** -decimals;
 }
 
-/** Crypto Lifer: the stop is one tick past the wick that kills the idea
+/** Equilibrium: the stop is one tick past the wick that kills the idea
  * (flag = pole origin / pool; wedge = last extreme; triangle = opposite touch). */
 export function structuralStop(wick: number, long: boolean, tick: number): number {
   return Number((wick + (long ? -tick : tick)).toPrecision(14));

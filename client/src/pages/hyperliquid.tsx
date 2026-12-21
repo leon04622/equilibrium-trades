@@ -404,7 +404,7 @@ export default function TradingAccountPage() {
                 <div>
                   <h4 className="font-medium">Connect to Equilibrium</h4>
                   <p className="text-sm text-muted-foreground">
-                    Enter your API credentials above to start trading with AI-powered signals.
+                    Enter your API credentials above to start trading with the market scanner.
                   </p>
                 </div>
               </div>

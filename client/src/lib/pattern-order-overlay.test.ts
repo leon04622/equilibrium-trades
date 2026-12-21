@@ -54,6 +54,33 @@ describe("educational levels", () => {
     expect(svg).not.toContain("data-level-label");
     expect(svg).not.toContain('data-role="target"');
   });
+
+  it("paints a frozen taken-trade outline in gold without snapping to later candles", () => {
+    const start = { time: 1_700_000_000, price: 100 };
+    const entry = { time: start.time + 60, price: 102 };
+    const sketch = {
+      lines: [
+        { a: start, b: entry, role: "channel" as const },
+        { a: entry, b: { time: start.time + 540, price: 96 }, role: "target" as const },
+      ],
+    };
+    const scale = {
+      width: () => 600, timeToIndex: () => 32, timeToCoordinate: (t: number) => (t - start.time) / 6,
+      logicalToCoordinate: (i: number) => i * 10,
+    };
+    const svg = renderToStaticMarkup(createElement(PatternAiOutline, {
+      chartRef: { current: { timeScale: () => scale } },
+      seriesRef: { current: { priceToCoordinate: (p: number) => 1200 - p * 10 } },
+      paneRef: { current: { clientWidth: 660 } },
+      candles: [{ t: (start.time + 9_000) * 1000, h: 110, l: 90 }],
+      frozen: true,
+      tone: "trade",
+      sketch,
+    } as unknown as ComponentProps<typeof PatternAiOutline>));
+    expect(svg).toContain('data-testid="pattern-ai-outline-trade"');
+    expect(svg).toContain("rgba(250, 204, 21, 0.95)");
+    expect(svg).toContain('x1="0"');
+  });
 });
 
 describe("native order identity", () => {

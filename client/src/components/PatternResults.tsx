@@ -285,7 +285,7 @@ export function PatternResults({
           <AlertDescription className="text-xs sm:text-sm text-muted-foreground">
             Skipped {scanMeta?.skippedNoUsdtPair} Hyperliquid market
             {(scanMeta?.skippedNoUsdtPair ?? 0) === 1 ? "" : "s"} with no USDT pair. Patterns are hidden because
-            USDC price action and 21/200 SMA would not match Crypto Lifer&apos;s USDT chart.
+            USDC price action and 21/200 SMA would not match the USDT chart used for structure.
           </AlertDescription>
         </Alert>
       ) : null}
