@@ -849,10 +849,17 @@ function PositionsTable({
                   onClick={() => onEditTPSL(pos)}
                   className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
                   data-testid={`button-edit-tpsl-${pos.coin}`}
+                  title="Set or edit take profit and stop loss"
                 >
-                  <span className="text-bullish">{tp}</span>
-                  <span>/</span>
-                  <span className="text-bearish">{sl}</span>
+                  {tp === "--" && sl === "--" ? (
+                    <span className="text-[10px]">Set TP/SL</span>
+                  ) : (
+                    <>
+                      <span className="text-bullish">{tp}</span>
+                      <span>/</span>
+                      <span className="text-bearish">{sl}</span>
+                    </>
+                  )}
                   <Pencil className="h-3 w-3 ml-0.5" />
                 </button>
               </td>
