@@ -55,7 +55,7 @@ function HeatmapContent() {
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Drag the price axis up/down to zoom. Drag the heat to pan. Scroll wheel zooms around the cursor. Double-click resets.
+              Timeframe 15s–60m clusters heat and volume dots. Drag the price axis to zoom, drag heat to pan, scroll to zoom, double-click to reset.
             </p>
           </div>
         </div>

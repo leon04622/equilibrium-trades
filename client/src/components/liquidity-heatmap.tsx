@@ -25,6 +25,12 @@ import { useBookmapFeed } from "@/hooks/use-bookmap-feed";
 import type { HeatmapCell, StickyPriceWindow } from "@shared/heatmap-grid";
 import { panPriceWindow, zoomPriceWindow } from "@shared/heatmap-grid";
 import {
+  BOOKMAP_INTERVALS,
+  parseBookmapIntervalId,
+  visibleTimeWindow,
+  type BookmapIntervalId,
+} from "@shared/bookmap-time";
+import {
   BOOKMAP_PAD,
   bookmapHeatColor,
   buildSessionVolumeProfile,
@@ -58,6 +64,13 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [zoom, setZoom] = useState([50]);
+  const [intervalId, setIntervalId] = useState<BookmapIntervalId>(() => {
+    try {
+      return parseBookmapIntervalId(localStorage.getItem("eq_bookmap_interval"));
+    } catch {
+      return "15s";
+    }
+  });
   const [viewWindow, setViewWindow] = useState<StickyPriceWindow | null>(null);
   const [axisCursor, setAxisCursor] = useState<"crosshair" | "ns-resize" | "grab" | "grabbing">("crosshair");
   const [showCrosshair, setShowCrosshair] = useState(true);
@@ -84,9 +97,11 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     midPrice: feedMidPrice,
     liveBids,
     liveAsks,
+    volumeDots,
   } = useBookmapFeed({
     coin,
     rangePct: zoomToRange(zoom[0]),
+    intervalId,
     paused: isPaused,
     enabled: !locked,
     viewWindow,
@@ -130,6 +145,14 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
   }, [coin]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem("eq_bookmap_interval", intervalId);
+    } catch {
+      /* ignore */
+    }
+  }, [intervalId]);
+
+  useEffect(() => {
     if (isPaused || heatmapData.length === 0) return;
     const lastTime = heatmapData[heatmapData.length - 1]?.[0]?.time ?? 0;
     if (lastTime === lastSnapshotTimeRef.current) return;
@@ -140,20 +163,28 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     });
   }, [heatmapData, isPaused]);
 
-  const formatPrice = useCallback((p: number) => {
-    if (p >= 1000) return p.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const formatPrice = useCallback((p: number, tick = 1) => {
+    if (tick > 0 && tick < 0.01) return p.toFixed(4);
+    if (tick > 0 && tick < 1) return p.toFixed(2);
+    if (p >= 1000) {
+      const d = tick > 0 && tick < 5 ? 1 : 0;
+      return p.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+    }
     if (p >= 1) return p.toFixed(2);
     return p.toFixed(4);
   }, []);
 
   const formatTime = useCallback((ts: number) => {
-    return new Date(ts).toLocaleTimeString("en-US", {
+    const d = new Date(ts);
+    const long = intervalId === "30m" || intervalId === "60m";
+    return d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
-      second: "2-digit",
+      ...(long ? {} : { second: "2-digit" as const }),
       hour12: false,
+      timeZone: "Europe/London",
     });
-  }, []);
+  }, [intervalId]);
 
   const drawHeatmap = useCallback(() => {
     const canvas = canvasRef.current;
@@ -178,33 +209,33 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     if (rows === 0) return;
 
     const times = displayHeatmap.map((col) => col[0]?.time ?? 0);
-    const minTime = times[0] ?? 0;
-    const maxTime = times[times.length - 1] ?? minTime;
+    const intervalMs = BOOKMAP_INTERVALS.find((x) => x.id === intervalId)?.ms ?? 15_000;
+    const rawMax = times[times.length - 1] ?? Date.now();
+    const { minTime, maxTime } = visibleTimeWindow(rawMax, intervalMs);
     const maxVolume = maxHeatmapVolume(displayHeatmap);
-    const trail = new Array(rows).fill(0);
+    const heatBottom = height - BOOKMAP_PAD.bottom;
+    const volTop = heatBottom + 2;
+    const volBot = height - 16;
 
-    // Vertical time grid (~15s or every 8 columns)
-    const gridStep = Math.max(1, Math.floor(columns / 12));
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    const gridStep = Math.max(1, Math.floor(columns / 10));
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
     ctx.lineWidth = 1;
-    ctx.setLineDash([3, 5]);
     for (let col = 0; col < columns; col += gridStep) {
       const t = displayHeatmap[col][0]?.time ?? minTime;
       const x = timeToX(t, minTime, maxTime, width);
       ctx.beginPath();
       ctx.moveTo(x, BOOKMAP_PAD.top);
-      ctx.lineTo(x, height - BOOKMAP_PAD.bottom);
+      ctx.lineTo(x, heatBottom);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
 
-    // Liquidity heat + persistence trail
+    // Frozen Bookmap heat bands (no decay trail)
     for (let col = 0; col < columns; col++) {
       const t0 = displayHeatmap[col][0]?.time ?? minTime;
       const t1 =
         col < columns - 1
           ? displayHeatmap[col + 1][0]?.time ?? t0 + 1
-          : maxTime + 1;
+          : maxTime + Math.max(1, (maxTime - minTime) / Math.max(1, columns));
       const x0 = timeToX(t0, minTime, maxTime, width);
       const x1 = timeToX(t1, minTime, maxTime, width);
       const cellW = Math.max(1, x1 - x0);
@@ -214,67 +245,67 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         const yTop = priceToY(cell.priceLevel + meta.binSize / 2, meta, height);
         const yBot = priceToY(cell.priceLevel - meta.binSize / 2, meta, height);
         const cellH = Math.max(1, yBot - yTop);
-
         const total = cell.totalVolume ?? cell.bidVolume + cell.askVolume;
-        trail[row] = Math.max(total, trail[row] * 0.988);
-        const intensity = maxVolume > 0 ? trail[row] / maxVolume : 0;
-        const color = bookmapHeatColor(intensity);
-        if (color) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x0, yTop, cellW + 0.5, cellH + 0.5);
-        }
+        const intensity =
+          maxVolume > 0 ? Math.log1p(total) / Math.log1p(maxVolume) : 0;
+        ctx.fillStyle = bookmapHeatColor(intensity);
+        ctx.fillRect(x0, yTop, cellW + 0.4, cellH + 0.4);
       }
     }
 
-    // Trade bubbles (large, semi-transparent — Bookmap style)
-    const bubbles = recentTrades.length > 0 ? recentTrades : largeOrders;
-    for (const item of bubbles) {
-      if (item.price < meta.minPrice || item.price > meta.maxPrice) continue;
-      const orderY = priceToY(item.price, meta, height);
-      const orderX = timeToX(item.timestamp, minTime, maxTime, width);
-      if (orderX < BOOKMAP_PAD.left || orderX > heatEnd) continue;
-
-      const bubbleSize = Math.min(72, Math.max(8, Math.sqrt(item.size) * 14));
-      const isBuy = item.side === "bid";
-      ctx.globalAlpha = 0.55;
-      const grad = ctx.createRadialGradient(
-        orderX - bubbleSize * 0.22,
-        orderY - bubbleSize * 0.22,
-        bubbleSize * 0.08,
-        orderX,
-        orderY,
-        bubbleSize,
-      );
-      if (isBuy) {
-        grad.addColorStop(0, "rgba(180, 255, 230, 0.95)");
-        grad.addColorStop(0.28, "rgba(32, 200, 170, 0.85)");
-        grad.addColorStop(0.7, "rgba(16, 120, 110, 0.4)");
-        grad.addColorStop(1, "rgba(8, 50, 50, 0)");
-      } else {
-        grad.addColorStop(0, "rgba(255, 210, 180, 0.95)");
-        grad.addColorStop(0.28, "rgba(220, 70, 50, 0.88)");
-        grad.addColorStop(0.7, "rgba(140, 30, 20, 0.42)");
-        grad.addColorStop(1, "rgba(60, 10, 8, 0)");
-      }
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(orderX, orderY, bubbleSize, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-
-    const prints = [...recentTrades].sort((a, b) => a.timestamp - b.timestamp);
-    if (prints.length >= 2) {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-      ctx.lineWidth = 1.8;
-      ctx.shadowColor = "rgba(245, 197, 24, 0.55)";
-      ctx.shadowBlur = 4;
+    const strokeBbo = (kind: "bid" | "ask", color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
       let started = false;
-      for (const t of prints) {
-        if (t.price < meta.minPrice || t.price > meta.maxPrice) continue;
-        const x = timeToX(t.timestamp, minTime, maxTime, width);
-        const y = priceToY(t.price, meta, height);
+      let prevY = 0;
+      for (let col = 0; col < columns; col++) {
+        let px = 0;
+        for (const cell of displayHeatmap[col]) {
+          if (kind === "bid") {
+            if (cell.bidVolume > 0 && cell.priceLevel > px) px = cell.priceLevel;
+          } else if (cell.askVolume > 0 && (px === 0 || cell.priceLevel < px)) {
+            px = cell.priceLevel;
+          }
+        }
+        if (!(px > 0)) continue;
+        const t0 = displayHeatmap[col][0]?.time ?? minTime;
+        const t1 =
+          col < columns - 1
+            ? displayHeatmap[col + 1][0]?.time ?? t0 + intervalMs
+            : t0 + intervalMs;
+        const x0 = timeToX(t0, minTime, maxTime, width);
+        const x1 = timeToX(t1, minTime, maxTime, width);
+        const y = priceToY(px, meta, height);
+        if (!started) {
+          ctx.moveTo(x0, y);
+          started = true;
+        } else {
+          ctx.lineTo(x0, prevY);
+          ctx.lineTo(x0, y);
+        }
+        ctx.lineTo(x1, y);
+        prevY = y;
+      }
+      if (started) ctx.stroke();
+    };
+    strokeBbo("bid", "rgba(0, 210, 90, 0.92)");
+    strokeBbo("ask", "rgba(255, 64, 64, 0.92)");
+
+    const dots = volumeDots.filter(
+      (d) => d.price >= meta.minPrice && d.price <= meta.maxPrice && d.total > 0,
+    );
+    const maxDot = dots.reduce((m, d) => Math.max(m, d.total), 0.0001);
+
+    // Last price — thin white step through clustered VWAP
+    if (dots.length >= 2) {
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      let started = false;
+      for (const d of dots) {
+        const x = timeToX(d.time, minTime, maxTime, width);
+        const y = priceToY(d.price, meta, height);
         if (x < BOOKMAP_PAD.left || x > heatEnd) continue;
         if (!started) {
           ctx.moveTo(x, y);
@@ -284,7 +315,90 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         }
       }
       if (started) ctx.stroke();
-      ctx.shadowBlur = 0;
+    }
+
+    // Volume dots (Bookmap 3D bubbles, clustered by interval)
+    for (const d of dots) {
+      const orderY = priceToY(d.price, meta, height);
+      const orderX = timeToX(d.time, minTime, maxTime, width);
+      if (orderX < BOOKMAP_PAD.left || orderX > heatEnd) continue;
+      const bubbleSize = Math.min(46, Math.max(5, 5 + Math.sqrt(d.total / maxDot) * 34));
+      const buyFrac = d.total > 0 ? d.buySize / d.total : 0.5;
+
+      ctx.save();
+      ctx.globalAlpha = 0.88;
+      const buyGrad = ctx.createRadialGradient(
+        orderX - bubbleSize * 0.28,
+        orderY - bubbleSize * 0.3,
+        bubbleSize * 0.08,
+        orderX,
+        orderY,
+        bubbleSize,
+      );
+      buyGrad.addColorStop(0, "rgba(210, 255, 240, 0.95)");
+      buyGrad.addColorStop(0.35, "rgba(32, 196, 160, 0.9)");
+      buyGrad.addColorStop(1, "rgba(8, 70, 60, 0.15)");
+      const sellGrad = ctx.createRadialGradient(
+        orderX - bubbleSize * 0.28,
+        orderY - bubbleSize * 0.3,
+        bubbleSize * 0.08,
+        orderX,
+        orderY,
+        bubbleSize,
+      );
+      sellGrad.addColorStop(0, "rgba(255, 220, 200, 0.95)");
+      sellGrad.addColorStop(0.35, "rgba(214, 64, 48, 0.92)");
+      sellGrad.addColorStop(1, "rgba(70, 12, 10, 0.15)");
+
+      ctx.beginPath();
+      ctx.arc(orderX, orderY, bubbleSize, 0, Math.PI * 2);
+      ctx.fillStyle = buyFrac >= 0.5 ? buyGrad : sellGrad;
+      ctx.fill();
+
+      if (buyFrac > 0.08 && buyFrac < 0.92) {
+        ctx.beginPath();
+        ctx.moveTo(orderX, orderY);
+        ctx.arc(orderX, orderY, bubbleSize, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * buyFrac);
+        ctx.closePath();
+        ctx.fillStyle = buyGrad;
+        ctx.fill();
+      }
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = "rgba(0,0,0,0.35)";
+      ctx.beginPath();
+      ctx.arc(orderX, orderY, bubbleSize, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Volume bars (Bookmap bottom histogram)
+    ctx.fillStyle = "rgba(8, 10, 14, 0.95)";
+    ctx.fillRect(BOOKMAP_PAD.left, volTop, heatEnd - BOOKMAP_PAD.left, volBot - volTop);
+    const barMax = dots.reduce((m, d) => Math.max(m, d.buySize + d.sellSize), 0);
+    if (barMax > 0 && columns > 0) {
+      const barH = volBot - volTop;
+      for (let col = 0; col < columns; col++) {
+        const t0 = displayHeatmap[col][0]?.time ?? minTime;
+        const t1 =
+          col < columns - 1
+            ? displayHeatmap[col + 1][0]?.time ?? t0 + 1
+            : maxTime + 1;
+        const x0 = timeToX(t0, minTime, maxTime, width);
+        const x1 = timeToX(t1, minTime, maxTime, width);
+        const w = Math.max(1, x1 - x0 - 0.6);
+        const midT = (t0 + t1) / 2;
+        const dot = dots.reduce<(typeof dots)[0] | null>((best, d) => {
+          if (!best) return d;
+          return Math.abs(d.time - midT) < Math.abs(best.time - midT) ? d : best;
+        }, null);
+        if (!dot) continue;
+        const buyH = (dot.buySize / barMax) * barH;
+        const sellH = (dot.sellSize / barMax) * barH;
+        ctx.fillStyle = "#21c17a";
+        ctx.fillRect(x0, volBot - buyH, w, buyH);
+        ctx.fillStyle = "#e23b3b";
+        ctx.fillRect(x0, volBot - buyH - sellH, w, sellH);
+      }
     }
 
     // Current order book (COB) — Bookmap-style histogram at the right of heat
@@ -330,6 +444,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     ctx.fillStyle = "rgba(255,255,255,0.35)";
     ctx.textAlign = "center";
     ctx.fillText("SVP", svpMid, BOOKMAP_PAD.top + 8);
+    ctx.fillText("COB", cobX + cobW / 2, BOOKMAP_PAD.top + 8);
 
     for (let row = 0; row < rows; row++) {
       const cell = displayHeatmap[0][row];
@@ -356,7 +471,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     for (let i = 0; i <= 10; i++) {
       const p = meta.minPrice + ((meta.maxPrice - meta.minPrice) * i) / 10;
       const y = priceToY(p, meta, height);
-      ctx.fillText(formatPrice(p), priceAxisX + 4, y + 3);
+      ctx.fillText(formatPrice(p, meta.binSize), priceAxisX + 4, y + 3);
       ctx.strokeStyle = "rgba(255,255,255,0.03)";
       ctx.beginPath();
       ctx.moveTo(BOOKMAP_PAD.left, y);
@@ -376,7 +491,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const label = formatPrice(displayPrice);
+      const label = formatPrice(displayPrice, meta.binSize);
       ctx.font = "bold 10px monospace";
       const tw = ctx.measureText(label).width + 10;
       ctx.fillStyle = "#dc2626";
@@ -397,7 +512,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     }
 
     if (showCrosshair && mousePos && mousePos.x > BOOKMAP_PAD.left && mousePos.x < heatEnd) {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -406,15 +521,47 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(mousePos.x, BOOKMAP_PAD.top);
-      ctx.lineTo(mousePos.x, height - BOOKMAP_PAD.bottom);
+      ctx.lineTo(mousePos.x, heatBottom);
       ctx.stroke();
       ctx.setLineDash([]);
+
+      const hoverPrice = yToPrice(mousePos.y, meta, height);
+      const plotW = heatEnd - BOOKMAP_PAD.left;
+      const hoverT =
+        plotW > 0
+          ? minTime + ((mousePos.x - BOOKMAP_PAD.left) / plotW) * Math.max(1, maxTime - minTime)
+          : maxTime;
+      let nearestDot = dots[0];
+      for (const d of dots) {
+        if (!nearestDot || Math.abs(d.time - hoverT) < Math.abs(nearestDot.time - hoverT)) nearestDot = d;
+      }
+      const lines = [
+        formatTime(hoverT),
+        `${formatPrice(hoverPrice)}`,
+        nearestDot
+          ? `Vol ${nearestDot.total.toFixed(3)}  ${nearestDot.buySize >= nearestDot.sellSize ? "BID" : "ASK"}`
+          : "",
+      ].filter(Boolean);
+      ctx.font = "10px monospace";
+      const tw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+      const boxX = Math.min(mousePos.x + 12, heatEnd - tw - 4);
+      const boxY = Math.max(BOOKMAP_PAD.top + 4, mousePos.y - 48);
+      ctx.fillStyle = "rgba(12, 16, 22, 0.92)";
+      ctx.strokeStyle = "rgba(255,255,255,0.2)";
+      ctx.lineWidth = 1;
+      ctx.fillRect(boxX, boxY, tw, 44);
+      ctx.strokeRect(boxX, boxY, tw, 44);
+      ctx.fillStyle = "#e8eef6";
+      ctx.textAlign = "left";
+      lines.forEach((line, i) => ctx.fillText(line, boxX + 8, boxY + 14 + i * 13));
     }
   }, [
     displayHeatmap,
     gridMeta,
     largeOrders,
     recentTrades,
+    volumeDots,
+    intervalId,
     currentPrice,
     tickerPrice,
     showCrosshair,
@@ -587,8 +734,26 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         <span className="text-xs font-mono text-white/80 shrink-0">
           {coin}-USDC:PERP
         </span>
-        <span className="text-[10px] text-white/45 hidden lg:inline">
-          Drag price axis to zoom · drag heat to pan
+        <div className="flex items-center gap-0.5 overflow-x-auto max-w-[min(100%,28rem)] shrink-0">
+          {BOOKMAP_INTERVALS.map((tf) => (
+            <button
+              key={tf.id}
+              type="button"
+              onClick={() => setIntervalId(tf.id)}
+              className={cn(
+                "h-6 min-w-[2.1rem] rounded px-1.5 text-[10px] font-mono",
+                intervalId === tf.id
+                  ? "bg-amber-400/90 text-black"
+                  : "text-white/55 hover:bg-white/10",
+              )}
+              data-testid={`bookmap-interval-${tf.id}`}
+            >
+              {tf.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[10px] text-white/45 hidden xl:inline">
+          {intervalId} columns · drag price axis to zoom
         </span>
         {(currentPrice || tickerPrice) > 0 && (
           <span className="text-xs font-mono text-red-400 shrink-0">

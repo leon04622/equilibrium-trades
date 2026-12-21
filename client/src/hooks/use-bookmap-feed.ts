@@ -9,15 +9,26 @@ import {
   type OrderBookSnapshot,
   type StickyPriceWindow,
 } from "@shared/heatmap-grid";
+import {
+  BOOKMAP_FINE_MS,
+  MAX_BOOKMAP_TRADES,
+  bookmapIntervalMs,
+  coarsenSamples,
+  clusterTradesByTime,
+  upsertFineSample,
+  type BookSample,
+  type BookmapIntervalId,
+  type ClusteredVolumeDot,
+} from "@shared/bookmap-time";
 
 const HL_WS = "wss://api.hyperliquid.xyz/ws";
-const MAX_SNAPSHOTS = 600;
 const POLL_MS = 800;
-const COLUMN_MS = 250;
+const LIVE_TICK_MS = 250;
 
 type UseBookmapFeedOptions = {
   coin: string;
   rangePct: number;
+  intervalId: BookmapIntervalId;
   paused?: boolean;
   enabled?: boolean;
   viewWindow?: StickyPriceWindow | null;
@@ -26,6 +37,7 @@ type UseBookmapFeedOptions = {
 export function useBookmapFeed({
   coin,
   rangePct,
+  intervalId,
   paused = false,
   enabled = true,
   viewWindow = null,
@@ -35,12 +47,14 @@ export function useBookmapFeed({
   const [meta, setMeta] = useState<HeatmapGridMeta | null>(null);
   const [largeOrders, setLargeOrders] = useState<HeatmapTrade[]>([]);
   const [recentTrades, setRecentTrades] = useState<HeatmapTrade[]>([]);
+  const [volumeDots, setVolumeDots] = useState<ClusteredVolumeDot[]>([]);
   const [midPrice, setMidPrice] = useState(0);
   const [feedSource, setFeedSource] = useState<"hyperliquid" | "rest" | "idle">("idle");
   const [liveBids, setLiveBids] = useState<OrderBookSnapshot["bids"]>([]);
   const [liveAsks, setLiveAsks] = useState<OrderBookSnapshot["asks"]>([]);
 
-  const snapshotsRef = useRef<OrderBookSnapshot[]>([]);
+  const samplesRef = useRef<BookSample[]>([]);
+  const liveRef = useRef<OrderBookSnapshot | null>(null);
   const tradesRef = useRef<HeatmapTrade[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const hlLiveRef = useRef(false);
@@ -50,14 +64,32 @@ export function useBookmapFeed({
   rangePctRef.current = rangePct;
   const viewWindowRef = useRef<StickyPriceWindow | null>(viewWindow);
   viewWindowRef.current = viewWindow;
+  const intervalIdRef = useRef(intervalId);
+  intervalIdRef.current = intervalId;
 
   const rebuild = useCallback(() => {
-    const snaps = snapshotsRef.current;
-    const last = snaps[snaps.length - 1];
-    if (last) {
-      setLiveBids(last.bids);
-      setLiveAsks(last.asks);
+    const live = liveRef.current;
+    if (live) {
+      setLiveBids(live.bids);
+      setLiveAsks(live.asks);
     }
+
+    const intervalMs = bookmapIntervalMs(intervalIdRef.current);
+    const samples = samplesRef.current;
+    const coarse = coarsenSamples(samples, intervalMs);
+    const snaps: OrderBookSnapshot[] = coarse.map((s) => ({
+      timestamp: s.timestamp,
+      bids: s.bids,
+      asks: s.asks,
+    }));
+    if (live) {
+      const liveBucket = Math.floor(live.timestamp / intervalMs) * intervalMs;
+      const last = snaps[snaps.length - 1];
+      const liveSnap = { ...live, timestamp: liveBucket };
+      if (last && last.timestamp === liveBucket) snaps[snaps.length - 1] = liveSnap;
+      else snaps.push(liveSnap);
+    }
+
     const override = viewWindowRef.current;
     const { heatmap: grid, meta: gridMeta } = buildHeatmapFromSnapshots(
       snaps,
@@ -72,7 +104,9 @@ export function useBookmapFeed({
     setMeta(gridMeta);
     setMidPrice(gridMeta?.midPrice ?? 0);
     setLargeOrders(detectLargeRestingOrders(snaps));
-    setRecentTrades(tradesRef.current.slice(-80));
+    const trades = tradesRef.current;
+    setRecentTrades(trades.slice(-80));
+    setVolumeDots(clusterTradesByTime(trades, intervalMs));
   }, []);
 
   const scheduleRebuild = useCallback(() => {
@@ -80,16 +114,13 @@ export function useBookmapFeed({
     rebuildTimerRef.current = setTimeout(() => {
       rebuildTimerRef.current = null;
       rebuild();
-    }, 120);
+    }, 80);
   }, [rebuild]);
 
-  const pushSnapshot = useCallback(
+  const ingestSnapshot = useCallback(
     (snapshot: OrderBookSnapshot) => {
-      const arr = snapshotsRef.current;
-      arr.push(snapshot);
-      if (arr.length > MAX_SNAPSHOTS) {
-        snapshotsRef.current = arr.slice(-MAX_SNAPSHOTS);
-      }
+      liveRef.current = snapshot;
+      samplesRef.current = upsertFineSample(samplesRef.current, snapshot);
       scheduleRebuild();
     },
     [scheduleRebuild],
@@ -98,25 +129,26 @@ export function useBookmapFeed({
   const pushTrade = useCallback(
     (trade: HeatmapTrade) => {
       tradesRef.current.push(trade);
-      if (tradesRef.current.length > 200) {
-        tradesRef.current = tradesRef.current.slice(-200);
+      if (tradesRef.current.length > MAX_BOOKMAP_TRADES) {
+        tradesRef.current = tradesRef.current.slice(-MAX_BOOKMAP_TRADES);
       }
       scheduleRebuild();
     },
     [scheduleRebuild],
   );
 
-  // Direct Hyperliquid WebSocket (works without our server /ws proxy)
   useEffect(() => {
     if (!enabled || paused) return;
 
-    snapshotsRef.current = [];
+    samplesRef.current = [];
     tradesRef.current = [];
+    liveRef.current = null;
     stickyRef.current = null;
     setHeatmap([]);
     setMeta(null);
     setLiveBids([]);
     setLiveAsks([]);
+    setVolumeDots([]);
     setFeedSource("idle");
 
     let cancelled = false;
@@ -155,7 +187,7 @@ export function useBookmapFeed({
 
           if (channel === "l2Book" && data?.levels) {
             const snap = snapshotFromLevels(data.levels as unknown[][]);
-            if (snap) pushSnapshot(snap);
+            if (snap) ingestSnapshot(snap);
             return;
           }
 
@@ -196,21 +228,19 @@ export function useBookmapFeed({
 
     connect();
 
-    const columnClock = setInterval(() => {
+    const liveTick = setInterval(() => {
       if (cancelled || paused) return;
-      const snaps = snapshotsRef.current;
-      const last = snaps[snaps.length - 1];
-      if (!last) return;
-      if (Date.now() - last.timestamp < COLUMN_MS - 30) return;
-      pushSnapshot({
+      const live = liveRef.current;
+      if (!live) return;
+      ingestSnapshot({
         timestamp: Date.now(),
-        bids: last.bids,
-        asks: last.asks,
+        bids: live.bids,
+        asks: live.asks,
       });
-    }, COLUMN_MS);
+    }, Math.min(LIVE_TICK_MS, BOOKMAP_FINE_MS));
 
     return () => {
-      clearInterval(columnClock);
+      clearInterval(liveTick);
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (rebuildTimerRef.current) {
@@ -221,16 +251,15 @@ export function useBookmapFeed({
       wsRef.current = null;
       setConnected(false);
     };
-  }, [coin, enabled, paused, pushSnapshot, pushTrade]);
+  }, [coin, enabled, paused, ingestSnapshot, pushTrade]);
 
-  // REST fallback — keeps heatmap alive if HL WS is blocked
   useEffect(() => {
     if (!enabled || paused) return;
 
     let active = true;
     const poll = async () => {
       if (!active) return;
-      if (hlLiveRef.current && snapshotsRef.current.length > 8) return;
+      if (hlLiveRef.current && samplesRef.current.length > 2) return;
 
       try {
         const res = await fetch(`/api/hyperliquid/orderbook/${coin}`);
@@ -238,7 +267,7 @@ export function useBookmapFeed({
         const body = await res.json();
         const snap = snapshotFromLevels(body.levels as unknown[][]);
         if (snap) {
-          pushSnapshot(snap);
+          ingestSnapshot(snap);
           if (!hlLiveRef.current) setFeedSource("rest");
           setConnected(true);
         }
@@ -253,12 +282,11 @@ export function useBookmapFeed({
       active = false;
       clearInterval(id);
     };
-  }, [coin, enabled, paused, pushSnapshot]);
+  }, [coin, enabled, paused, ingestSnapshot]);
 
   useEffect(() => {
-    stickyRef.current = null;
     rebuild();
-  }, [rangePct, viewWindow?.minPrice, viewWindow?.maxPrice, rebuild]);
+  }, [rangePct, intervalId, viewWindow?.minPrice, viewWindow?.maxPrice, rebuild]);
 
   return {
     connected,
@@ -267,6 +295,7 @@ export function useBookmapFeed({
     meta,
     largeOrders,
     recentTrades,
+    volumeDots,
     midPrice,
     liveBids,
     liveAsks,
