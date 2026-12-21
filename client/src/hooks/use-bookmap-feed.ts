@@ -20,6 +20,7 @@ type UseBookmapFeedOptions = {
   rangePct: number;
   paused?: boolean;
   enabled?: boolean;
+  viewWindow?: StickyPriceWindow | null;
 };
 
 export function useBookmapFeed({
@@ -27,6 +28,7 @@ export function useBookmapFeed({
   rangePct,
   paused = false,
   enabled = true,
+  viewWindow = null,
 }: UseBookmapFeedOptions) {
   const [connected, setConnected] = useState(false);
   const [heatmap, setHeatmap] = useState<HeatmapCell[][]>([]);
@@ -46,6 +48,8 @@ export function useBookmapFeed({
   const stickyRef = useRef<StickyPriceWindow | null>(null);
   const rangePctRef = useRef(rangePct);
   rangePctRef.current = rangePct;
+  const viewWindowRef = useRef<StickyPriceWindow | null>(viewWindow);
+  viewWindowRef.current = viewWindow;
 
   const rebuild = useCallback(() => {
     const snaps = snapshotsRef.current;
@@ -54,12 +58,14 @@ export function useBookmapFeed({
       setLiveBids(last.bids);
       setLiveAsks(last.asks);
     }
+    const override = viewWindowRef.current;
     const { heatmap: grid, meta: gridMeta } = buildHeatmapFromSnapshots(
       snaps,
       rangePctRef.current,
-      stickyRef.current,
+      override ? null : stickyRef.current,
+      override,
     );
-    if (gridMeta) {
+    if (gridMeta && !override) {
       stickyRef.current = { minPrice: gridMeta.minPrice, maxPrice: gridMeta.maxPrice };
     }
     setHeatmap(grid);
@@ -252,7 +258,7 @@ export function useBookmapFeed({
   useEffect(() => {
     stickyRef.current = null;
     rebuild();
-  }, [rangePct, rebuild]);
+  }, [rangePct, viewWindow?.minPrice, viewWindow?.maxPrice, rebuild]);
 
   return {
     connected,

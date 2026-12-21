@@ -22,15 +22,18 @@ import {
 import { cn } from "@/lib/utils";
 import { Link } from "react-router-dom";
 import { useBookmapFeed } from "@/hooks/use-bookmap-feed";
-import type { HeatmapCell, HeatmapGridMeta } from "@shared/heatmap-grid";
+import type { HeatmapCell, StickyPriceWindow } from "@shared/heatmap-grid";
+import { panPriceWindow, zoomPriceWindow } from "@shared/heatmap-grid";
 import {
   BOOKMAP_PAD,
   bookmapHeatColor,
   buildSessionVolumeProfile,
+  isPriceScaleX,
   maxHeatmapVolume,
   plotRightEdge,
   priceToY,
   timeToX,
+  yToPrice,
 } from "@/lib/bookmap-render";
 
 type HeatmapData = HeatmapCell;
@@ -55,8 +58,15 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [zoom, setZoom] = useState([50]);
+  const [viewWindow, setViewWindow] = useState<StickyPriceWindow | null>(null);
+  const [axisCursor, setAxisCursor] = useState<"crosshair" | "ns-resize" | "grab" | "grabbing">("crosshair");
   const [showCrosshair, setShowCrosshair] = useState(true);
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
+  const dragRef = useRef<{
+    mode: "zoom" | "pan";
+    startY: number;
+    start: StickyPriceWindow;
+  } | null>(null);
   const [scrollPosition, setScrollPosition] = useState(100);
   const [historyFrames, setHistoryFrames] = useState<HeatmapData[][][]>([]);
   const maxHistoryFrames = 300;
@@ -79,6 +89,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     rangePct: zoomToRange(zoom[0]),
     paused: isPaused,
     enabled: !locked,
+    viewWindow,
   });
 
   const currentPrice = feedMidPrice;
@@ -115,6 +126,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     setHistoryFrames([]);
     setScrollPosition(100);
     lastSnapshotTimeRef.current = 0;
+    setViewWindow(null);
   }, [coin]);
 
   useEffect(() => {
@@ -156,7 +168,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     const meta = gridMeta;
     const heatEnd = plotRightEdge(width);
 
-    ctx.fillStyle = "#0c0c0c";
+    ctx.fillStyle = "#0b1220";
     ctx.fillRect(0, 0, width, height);
 
     if (displayHeatmap.length === 0 || !meta) return;
@@ -204,7 +216,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         const cellH = Math.max(1, yBot - yTop);
 
         const total = cell.totalVolume ?? cell.bidVolume + cell.askVolume;
-        trail[row] = Math.max(total, trail[row] * 0.965);
+        trail[row] = Math.max(total, trail[row] * 0.988);
         const intensity = maxVolume > 0 ? trail[row] / maxVolume : 0;
         const color = bookmapHeatColor(intensity);
         if (color) {
@@ -222,18 +234,27 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       const orderX = timeToX(item.timestamp, minTime, maxTime, width);
       if (orderX < BOOKMAP_PAD.left || orderX > heatEnd) continue;
 
-      const bubbleSize = Math.min(48, Math.max(6, Math.sqrt(item.size) * 8));
+      const bubbleSize = Math.min(72, Math.max(8, Math.sqrt(item.size) * 14));
       const isBuy = item.side === "bid";
-      ctx.globalAlpha = 0.38;
-      const grad = ctx.createRadialGradient(orderX, orderY, 0, orderX, orderY, bubbleSize);
+      ctx.globalAlpha = 0.55;
+      const grad = ctx.createRadialGradient(
+        orderX - bubbleSize * 0.22,
+        orderY - bubbleSize * 0.22,
+        bubbleSize * 0.08,
+        orderX,
+        orderY,
+        bubbleSize,
+      );
       if (isBuy) {
-        grad.addColorStop(0, "rgba(0, 230, 118, 0.9)");
-        grad.addColorStop(0.6, "rgba(0, 180, 80, 0.35)");
-        grad.addColorStop(1, "rgba(0, 120, 50, 0)");
+        grad.addColorStop(0, "rgba(180, 255, 230, 0.95)");
+        grad.addColorStop(0.28, "rgba(32, 200, 170, 0.85)");
+        grad.addColorStop(0.7, "rgba(16, 120, 110, 0.4)");
+        grad.addColorStop(1, "rgba(8, 50, 50, 0)");
       } else {
-        grad.addColorStop(0, "rgba(255, 82, 82, 0.9)");
-        grad.addColorStop(0.6, "rgba(220, 50, 50, 0.35)");
-        grad.addColorStop(1, "rgba(160, 30, 30, 0)");
+        grad.addColorStop(0, "rgba(255, 210, 180, 0.95)");
+        grad.addColorStop(0.28, "rgba(220, 70, 50, 0.88)");
+        grad.addColorStop(0.7, "rgba(140, 30, 20, 0.42)");
+        grad.addColorStop(1, "rgba(60, 10, 8, 0)");
       }
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -244,8 +265,10 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
 
     const prints = [...recentTrades].sort((a, b) => a.timestamp - b.timestamp);
     if (prints.length >= 2) {
-      ctx.strokeStyle = "rgba(245, 197, 24, 0.92)";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.lineWidth = 1.8;
+      ctx.shadowColor = "rgba(245, 197, 24, 0.55)";
+      ctx.shadowBlur = 4;
       ctx.beginPath();
       let started = false;
       for (const t of prints) {
@@ -261,6 +284,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         }
       }
       if (started) ctx.stroke();
+      ctx.shadowBlur = 0;
     }
 
     // Current order book (COB) — Bookmap-style histogram at the right of heat
@@ -430,12 +454,96 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     return () => resizeObserver.disconnect();
   }, [drawHeatmap]);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const applyPointerWindow = useCallback(
+    (mode: "zoom" | "pan", start: StickyPriceWindow, startY: number, y: number) => {
+      const meta = gridMeta;
+      const height = cssSizeRef.current.h;
+      if (!meta || height <= 0) return;
+      const mid = meta.midPrice || (start.minPrice + start.maxPrice) / 2;
+      if (mode === "zoom") {
+        const factor = Math.exp((y - startY) / 150);
+        const anchor = yToPrice(startY, { ...meta, ...start }, height);
+        setViewWindow(zoomPriceWindow(start, factor, anchor, mid));
+        return;
+      }
+      const startPx = yToPrice(startY, { ...meta, minPrice: start.minPrice, maxPrice: start.maxPrice }, height);
+      const nowPx = yToPrice(y, { ...meta, minPrice: start.minPrice, maxPrice: start.maxPrice }, height);
+      setViewWindow(panPriceWindow(start, startPx - nowPx, mid));
+    },
+    [gridMeta],
+  );
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const meta = gridMeta;
+    if (!canvas || !meta) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const start = viewWindow ?? { minPrice: meta.minPrice, maxPrice: meta.maxPrice };
+    const width = cssSizeRef.current.w || rect.width;
+    const mode: "zoom" | "pan" = isPriceScaleX(x, width) ? "zoom" : "pan";
+    dragRef.current = { mode, startY: y, start };
+    canvas.setPointerCapture(e.pointerId);
+    setAxisCursor("grabbing");
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    setMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    setMousePos({ x, y });
+    const drag = dragRef.current;
+    if (drag) {
+      applyPointerWindow(drag.mode, drag.start, drag.startY, y);
+      return;
+    }
+    const width = cssSizeRef.current.w || rect.width;
+    if (isPriceScaleX(x, width)) setAxisCursor("ns-resize");
+    else setAxisCursor("grab");
   };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    dragRef.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      try {
+        canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
+    const rect = canvas?.getBoundingClientRect();
+    const width = cssSizeRef.current.w || rect?.width || 0;
+    const x = rect ? e.clientX - rect.left : 0;
+    setAxisCursor(isPriceScaleX(x, width) ? "ns-resize" : "grab");
+  };
+
+  const handleDoubleClick = () => {
+    setViewWindow(null);
+  };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const meta = gridMeta;
+      if (!meta) return;
+      const rect = canvas.getBoundingClientRect();
+      const y = ev.clientY - rect.top;
+      const height = cssSizeRef.current.h || canvas.clientHeight;
+      const start = viewWindow ?? { minPrice: meta.minPrice, maxPrice: meta.maxPrice };
+      const factor = ev.deltaY > 0 ? 1.14 : 0.88;
+      const anchor = yToPrice(y, { ...meta, minPrice: start.minPrice, maxPrice: start.maxPrice }, height);
+      const mid = meta.midPrice || (start.minPrice + start.maxPrice) / 2;
+      setViewWindow(zoomPriceWindow(start, factor, anchor, mid));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [gridMeta, viewWindow]);
 
   if (locked) {
     return (
@@ -479,6 +587,9 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         <span className="text-xs font-mono text-white/80 shrink-0">
           {coin}-USDC:PERP
         </span>
+        <span className="text-[10px] text-white/45 hidden lg:inline">
+          Drag price axis to zoom · drag heat to pan
+        </span>
         {(currentPrice || tickerPrice) > 0 && (
           <span className="text-xs font-mono text-red-400 shrink-0">
             {formatPrice(currentPrice || tickerPrice)}
@@ -520,8 +631,27 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
             )}
           </Button>
           <ZoomOut className="h-3 w-3 text-white/40" />
-          <Slider value={zoom} onValueChange={setZoom} min={20} max={100} className="w-16" />
+          <Slider
+            value={zoom}
+            onValueChange={(v) => {
+              setZoom(v);
+              setViewWindow(null);
+            }}
+            min={20}
+            max={100}
+            className="w-16"
+          />
           <ZoomIn className="h-3 w-3 text-white/40" />
+          {viewWindow && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[10px] text-amber-300"
+              onClick={() => setViewWindow(null)}
+            >
+              Reset zoom
+            </Button>
+          )}
         </div>
       </div>
 
@@ -549,9 +679,16 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         <div className="flex-1 relative min-w-0">
           <canvas
             ref={canvasRef}
-            className="absolute inset-0 w-full h-full cursor-crosshair"
-            onMouseMove={handleMouseMove}
-            onMouseLeave={() => setMousePos(null)}
+            className="absolute inset-0 w-full h-full touch-none"
+            style={{ cursor: axisCursor }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onDoubleClick={handleDoubleClick}
+            onPointerLeave={() => {
+              if (!dragRef.current) setMousePos(null);
+            }}
             data-testid="canvas-heatmap"
           />
 
