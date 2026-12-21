@@ -16,6 +16,7 @@ import {
   convertRawFrontendOrdersToHl,
   mapClearinghouseAssetPositionsToDashboard,
   applyMarginSummaryFromAccountState,
+  readMarginBuyingPower,
 } from "./hl-account-map";
 import {
   isVenueTpslCandidate,
@@ -95,6 +96,15 @@ export interface HLOpenOrder {
   hlTpsl?: "tp" | "sl";
 }
 
+export type HlBuyingPowerSnapshot = {
+  balance: number;
+  withdrawable: number;
+  accountValue: number;
+  marginUsed: number;
+  spotUsdcAvailable: number;
+  spotUsdcTotal: number;
+};
+
 interface TradingContextType {
   connected: boolean;
   address: string;
@@ -155,7 +165,7 @@ interface TradingContextType {
   ) => Promise<{ success: boolean; error?: string }>;
   setIndicators: (indicators: Indicator[]) => void;
   updatePrices: (prices: Record<string, number>) => void;
-  refreshAccount: (options?: { silent?: boolean }) => Promise<void>;
+  refreshAccount: (options?: { silent?: boolean }) => Promise<HlBuyingPowerSnapshot | undefined>;
 }
 
 const defaultIndicators: Indicator[] = [
@@ -367,8 +377,19 @@ export function TradingProvider({ children }: { children: ReactNode }) {
   }, [currentPrices]);
 
   // Fetch account data from the venue when wallet connects
-  const refreshAccount = useCallback(async (options?: { silent?: boolean }) => {
-    if (!walletAddress) return;
+  const refreshAccount = useCallback(async (options?: { silent?: boolean }): Promise<
+    HlBuyingPowerSnapshot | undefined
+  > => {
+    if (!walletAddress) {
+      return {
+        balance: 0,
+        withdrawable: 0,
+        accountValue: 0,
+        marginUsed: 0,
+        spotUsdcAvailable: 0,
+        spotUsdcTotal: 0,
+      };
+    }
 
     const gen = ++refreshAccountGenRef.current;
     const silent = options?.silent ?? false;
@@ -383,8 +404,6 @@ export function TradingProvider({ children }: { children: ReactNode }) {
         getSpotState(walletAddress),
       ]);
 
-      if (refreshAccountGenRef.current !== gen) return;
-
       let spotUsdc = 0;
       let spotUsdcAvail = 0;
       const usdcRow = spotState?.balances?.find((b) => b.coin === "USDC");
@@ -394,9 +413,22 @@ export function TradingProvider({ children }: { children: ReactNode }) {
         spotUsdc = total;
         spotUsdcAvail = Math.max(0, total - hold);
       }
+
+      const margin = readMarginBuyingPower(accountState);
+
+      const snapshot: HlBuyingPowerSnapshot = {
+        balance: margin?.balance ?? 0,
+        withdrawable: margin?.withdrawable ?? 0,
+        accountValue: margin?.accountValue ?? 0,
+        marginUsed: margin?.marginUsed ?? 0,
+        spotUsdcAvailable: spotUsdcAvail,
+        spotUsdcTotal: spotUsdc,
+      };
+
+      if (refreshAccountGenRef.current !== gen) return snapshot;
+
       setSpotUsdcTotal(spotUsdc);
       setSpotUsdcAvailable(spotUsdcAvail);
-
       if (accountState) {
         applyMarginSummaryFromAccountState(accountState, {
           setAccountValue,
@@ -406,9 +438,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      const perpForSnap = accountState
-        ? parseFloat(accountState.marginSummary?.accountValue || "0") || 0
-        : 0;
+      const perpForSnap = snapshot.accountValue;
       const unifiedSnap = perpForSnap + spotUsdc;
       const snapKey = `${perpForSnap.toFixed(4)}|${spotUsdc.toFixed(4)}`;
       if (lastHlBalanceSnapRef.current !== snapKey) {
@@ -435,7 +465,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           .catch(() => {});
       }
 
-      if (refreshAccountGenRef.current !== gen) return;
+      if (refreshAccountGenRef.current !== gen) return snapshot;
 
       const mids = currentPricesRef.current;
       const hlRows = mapClearinghouseAssetPositionsToDashboard(accountState?.assetPositions, mids);
@@ -470,6 +500,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
       );
       setHlAccountSyncAt(Date.now());
       setHlAccountFetchError(null);
+      return snapshot;
 
     } catch (error) {
       if (refreshAccountGenRef.current !== gen) return;

@@ -71,6 +71,27 @@ export function usesUnifiedUsdcPool(args: {
   );
 }
 
+/** USDC that can size a new perp (or spot) order — never use a stale profile total. */
+export function tradableCollateralUsd(args: {
+  balance: number;
+  withdrawable: number;
+  accountValue: number;
+  marginUsed: number;
+  spotUsdcAvailable: number;
+}): number {
+  const accountValue = args.accountValue || 0;
+  const marginUsed = args.marginUsed || 0;
+  const free = Math.max(0, accountValue - marginUsed);
+  const reported = Math.max(0, args.balance || 0, args.withdrawable || 0, free);
+  return computeEffectiveWithdrawableUsdc({
+    withdrawable: reported,
+    accountValue,
+    marginUsed,
+    abstraction: null,
+    spotUsdcAvailable: args.spotUsdcAvailable || 0,
+  });
+}
+
 /** Withdrawable USDC — unified accounts must include spot USDC (total − hold). */
 export function computeEffectiveWithdrawableUsdc(args: {
   withdrawable: number;

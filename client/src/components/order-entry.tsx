@@ -17,6 +17,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useTradeHandshake } from "@/components/trade-handshake-context";
 import { saveTradeToJournal } from "@/lib/TradeExecution";
 import { calcTpslPnlUsd, describeTpslPnlUsd } from "@/lib/tpsl-pnl";
+import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
+import { sizeFromTradablePercent } from "@/lib/order-size";
 import type { TradeJournalPatternStatus } from "@shared/schema";
 
 export type OrderSubmitPayload = {
@@ -57,8 +59,25 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const [previewSide, setPreviewSide] = useState<"long" | "short">("long");
   const isSpot = isSpotCoin(coin);
 
-  const { balance, walletUsdcArbitrum, walletUsdcTotal, unifiedAccountUsd, refreshAccount, placeTPSL } =
-    useTrading();
+  const {
+    balance,
+    withdrawable,
+    accountValue,
+    marginUsed,
+    spotUsdcAvailable,
+    walletUsdcArbitrum,
+    walletUsdcTotal,
+    unifiedAccountUsd,
+    refreshAccount,
+    placeTPSL,
+  } = useTrading();
+  const tradableUsd = tradableCollateralUsd({
+    balance,
+    withdrawable,
+    accountValue,
+    marginUsed,
+    spotUsdcAvailable,
+  });
   const {
     address: walletAddr,
     isConnected,
@@ -88,13 +107,64 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     return isNaN(s) || s <= 0 ? 0 : s;
   };
 
+  const resolveTradableUsd = async (): Promise<number> => {
+    if (tradableUsd >= 0.5) return tradableUsd;
+    const snap = await refreshAccount({ silent: true });
+    if (!snap) return tradableUsd;
+    return tradableCollateralUsd(snap);
+  };
+
+  const sizeFromPercent = async (pct: number, buyingPowerUsd: number): Promise<number> => {
+    const px = currentPrice > 0 ? currentPrice : getExecPrice();
+    const d = await getCoinSzDecimals(coin);
+    return sizeFromTradablePercent({
+      tradableUsd: buyingPowerUsd,
+      price: px,
+      pct,
+      leverage: isSpot ? 1 : leverage,
+      szDecimals: d,
+    });
+  };
+
+  const toastNoBuyingPower = () => {
+    toast({
+      title: "Nothing to size",
+      description:
+        walletUsdcTotal >= 0.5
+          ? "USDC is still in your wallet. Deposit to Hyperliquid, then use 100%."
+          : "Hyperliquid buying power is $0. Deposit USDC to trade — a saved profile total is not margin.",
+      variant: "destructive",
+    });
+  };
+
   const setPercent = (pct: number) => {
     void (async () => {
-      const effectiveLeverage = isSpot ? 1 : leverage;
-      const maxQty = (balance * effectiveLeverage) / Math.max(currentPrice, 1);
-      const rounded = await roundOrderSizeForCoin(coin, (maxQty * pct) / 100);
+      if (!(currentPrice > 0) && !(getExecPrice() > 0)) {
+        toast({
+          title: "Price not ready",
+          description: "Wait for the live mark, then tap 100% again.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const buying = await resolveTradableUsd();
+      if (buying < 0.5) {
+        toastNoBuyingPower();
+        setSize("");
+        return;
+      }
+      const rounded = await sizeFromPercent(pct, buying);
       const d = await getCoinSzDecimals(coin);
-      setSize(rounded > 0 ? rounded.toFixed(d) : "");
+      if (rounded <= 0) {
+        toast({
+          title: "Size too small",
+          description: `Even ${pct}% of $${buying.toFixed(2)} rounds to 0 ${coin}. Raise leverage or deposit more.`,
+          variant: "destructive",
+        });
+        setSize("");
+        return;
+      }
+      setSize(rounded.toFixed(d));
     })();
   };
 
@@ -123,8 +193,19 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     }
 
     let qty = getSizeNum();
+    const buying = await resolveTradableUsd();
     if (qty <= 0) {
-      toast({ title: "Invalid size", description: "Enter a position size greater than 0.", variant: "destructive" });
+      qty = await sizeFromPercent(100, buying);
+    }
+    if (qty <= 0) {
+      toast({
+        title: "Invalid size",
+        description:
+          buying < 0.5
+            ? "No Hyperliquid buying power to sell. Deposit USDC (or transfer from spot) — 100% of $0 is not a trade."
+            : "Enter a position size greater than 0, or tap 100% after the mark is live.",
+        variant: "destructive",
+      });
       return;
     }
     const qtyRounded = await roundOrderSizeForCoin(coin, qty);
@@ -137,11 +218,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       });
       return;
     }
-    if (Math.abs(qtyRounded - qty) > 1e-12) {
-      qty = qtyRounded;
-      const d = await getCoinSzDecimals(coin);
-      setSize(qtyRounded.toFixed(d));
-    }
+    qty = qtyRounded;
 
     if (orderType === "limit") {
       const p = parseFloat(limitPrice);
@@ -320,7 +397,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       <div className="rounded-xl border bg-card/60 px-3 py-2 text-[11px] space-y-1">
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground">Perp available</span>
-          <span className="font-mono text-foreground">${fmt(balance)}</span>
+          <span className="font-mono text-foreground">${fmt(tradableUsd)}</span>
         </div>
         {!isSpot && (
           <div className="flex items-center justify-between text-muted-foreground/90">
