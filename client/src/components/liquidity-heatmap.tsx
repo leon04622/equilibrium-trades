@@ -27,15 +27,14 @@ import { panPriceWindow, zoomPriceWindow } from "@shared/heatmap-grid";
 import {
   BOOKMAP_INTERVALS,
   parseBookmapIntervalId,
-  visibleTimeWindow,
+  visibleHeatTimeWindow,
   type BookmapIntervalId,
 } from "@shared/bookmap-time";
 import {
   BOOKMAP_PAD,
-  bookmapHeatColor,
   buildSessionVolumeProfile,
   isPriceScaleX,
-  maxHeatmapVolume,
+  paintBookmapHeat,
   plotRightEdge,
   priceToY,
   timeToX,
@@ -45,7 +44,7 @@ import {
 type HeatmapData = HeatmapCell;
 
 function zoomToRange(zoom: number): number {
-  return 0.005 + ((zoom - 20) / 80) * 0.02;
+  return 0.001 + ((zoom - 20) / 80) * 0.012;
 }
 
 interface OrderBookLevel {
@@ -63,7 +62,7 @@ interface LiquidityHeatmapProps {
 export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityHeatmapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isPaused, setIsPaused] = useState(false);
-  const [zoom, setZoom] = useState([50]);
+  const [zoom, setZoom] = useState([30]);
   const [intervalId, setIntervalId] = useState<BookmapIntervalId>(() => {
     try {
       return parseBookmapIntervalId(localStorage.getItem("eq_bookmap_interval"));
@@ -210,47 +209,33 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
 
     const times = displayHeatmap.map((col) => col[0]?.time ?? 0);
     const intervalMs = BOOKMAP_INTERVALS.find((x) => x.id === intervalId)?.ms ?? 15_000;
-    const rawMax = times[times.length - 1] ?? Date.now();
-    const { minTime, maxTime } = visibleTimeWindow(rawMax, intervalMs);
-    const maxVolume = maxHeatmapVolume(displayHeatmap);
+    const { minTime, maxTime } = visibleHeatTimeWindow(times);
     const heatBottom = height - BOOKMAP_PAD.bottom;
     const volTop = heatBottom + 2;
     const volBot = height - 16;
+    const plotW = heatEnd - BOOKMAP_PAD.left;
+    const plotH = heatBottom - BOOKMAP_PAD.top;
 
-    const gridStep = Math.max(1, Math.floor(columns / 10));
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    paintBookmapHeat(
+      ctx,
+      displayHeatmap,
+      meta,
+      minTime,
+      maxTime,
+      BOOKMAP_PAD.left,
+      BOOKMAP_PAD.top,
+      plotW,
+      plotH,
+    );
+
+    ctx.strokeStyle = "rgba(255,255,255,0.04)";
     ctx.lineWidth = 1;
-    for (let col = 0; col < columns; col += gridStep) {
-      const t = displayHeatmap[col][0]?.time ?? minTime;
-      const x = timeToX(t, minTime, maxTime, width);
+    for (let g = 1; g < 8; g++) {
+      const x = BOOKMAP_PAD.left + (plotW * g) / 8;
       ctx.beginPath();
       ctx.moveTo(x, BOOKMAP_PAD.top);
       ctx.lineTo(x, heatBottom);
       ctx.stroke();
-    }
-
-    // Frozen Bookmap heat bands (no decay trail)
-    for (let col = 0; col < columns; col++) {
-      const t0 = displayHeatmap[col][0]?.time ?? minTime;
-      const t1 =
-        col < columns - 1
-          ? displayHeatmap[col + 1][0]?.time ?? t0 + 1
-          : maxTime + Math.max(1, (maxTime - minTime) / Math.max(1, columns));
-      const x0 = timeToX(t0, minTime, maxTime, width);
-      const x1 = timeToX(t1, minTime, maxTime, width);
-      const cellW = Math.max(1, x1 - x0);
-
-      for (let row = 0; row < rows; row++) {
-        const cell = displayHeatmap[col][row];
-        const yTop = priceToY(cell.priceLevel + meta.binSize / 2, meta, height);
-        const yBot = priceToY(cell.priceLevel - meta.binSize / 2, meta, height);
-        const cellH = Math.max(1, yBot - yTop);
-        const total = cell.totalVolume ?? cell.bidVolume + cell.askVolume;
-        const intensity =
-          maxVolume > 0 ? Math.log1p(total) / Math.log1p(maxVolume) : 0;
-        ctx.fillStyle = bookmapHeatColor(intensity);
-        ctx.fillRect(x0, yTop, cellW + 0.4, cellH + 0.4);
-      }
     }
 
     const strokeBbo = (kind: "bid" | "ask", color: string) => {
@@ -289,23 +274,30 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       }
       if (started) ctx.stroke();
     };
-    strokeBbo("bid", "rgba(0, 210, 90, 0.92)");
-    strokeBbo("ask", "rgba(255, 64, 64, 0.92)");
+    strokeBbo("bid", "rgba(0, 210, 90, 0.28)");
+    strokeBbo("ask", "rgba(255, 64, 64, 0.28)");
 
     const dots = volumeDots.filter(
       (d) => d.price >= meta.minPrice && d.price <= meta.maxPrice && d.total > 0,
     );
     const maxDot = dots.reduce((m, d) => Math.max(m, d.total), 0.0001);
 
-    // Last price — thin white step through clustered VWAP
-    if (dots.length >= 2) {
-      ctx.strokeStyle = "rgba(255,255,255,0.92)";
-      ctx.lineWidth = 1.4;
+    const lastPath = [...recentTrades]
+      .filter((t) => t.price >= meta.minPrice && t.price <= meta.maxPrice)
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .map((t) => ({ t: t.timestamp, p: t.price }));
+    const livePx = currentPrice || tickerPrice;
+    if (livePx >= meta.minPrice && livePx <= meta.maxPrice) {
+      lastPath.push({ t: maxTime, p: livePx });
+    }
+    if (lastPath.length >= 2) {
+      ctx.strokeStyle = "rgba(255, 236, 140, 0.95)";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       let started = false;
-      for (const d of dots) {
-        const x = timeToX(d.time, minTime, maxTime, width);
-        const y = priceToY(d.price, meta, height);
+      for (const pt of lastPath) {
+        const x = timeToX(pt.t, minTime, maxTime, width);
+        const y = priceToY(pt.p, meta, height);
         if (x < BOOKMAP_PAD.left || x > heatEnd) continue;
         if (!started) {
           ctx.moveTo(x, y);
@@ -322,7 +314,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       const orderY = priceToY(d.price, meta, height);
       const orderX = timeToX(d.time, minTime, maxTime, width);
       if (orderX < BOOKMAP_PAD.left || orderX > heatEnd) continue;
-      const bubbleSize = Math.min(46, Math.max(5, 5 + Math.sqrt(d.total / maxDot) * 34));
+      const bubbleSize = Math.min(72, Math.max(11, 11 + Math.sqrt(d.total / maxDot) * 56));
       const buyFrac = d.total > 0 ? d.buySize / d.total : 0.5;
 
       ctx.save();
@@ -404,8 +396,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     // Current order book (COB) — Bookmap-style histogram at the right of heat
     const cobX = heatEnd + 1;
     const cobW = BOOKMAP_PAD.cob - 4;
-    const plotH = height - BOOKMAP_PAD.top - BOOKMAP_PAD.bottom;
-    const cobH = Math.max(2, plotH / Math.max(1, rows) - 0.4);
+    const cobH = Math.max(1.6, Math.min(5, plotH / 90));
     let cobMax = 0;
     for (const bid of bids) cobMax = Math.max(cobMax, parseFloat(bid.sz) || 0);
     for (const ask of asks) cobMax = Math.max(cobMax, parseFloat(ask.sz) || 0);
@@ -451,13 +442,14 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
       const yMid = priceToY(cell.priceLevel, meta, height);
       const buyW = svpMax > 0 ? ((svp.buy[row] ?? 0) / svpMax) * svpBarMax : 0;
       const sellW = svpMax > 0 ? ((svp.sell[row] ?? 0) / svpMax) * svpBarMax : 0;
-      if (buyW > 0.5) {
-        ctx.fillStyle = "rgba(0, 200, 83, 0.75)";
-        ctx.fillRect(svpMid, yMid - 1, buyW, 2);
+      const rowH = Math.max(1.2, plotH / Math.max(1, rows) - 0.15);
+      if (buyW > 0.4) {
+        ctx.fillStyle = "rgba(0, 200, 83, 0.8)";
+        ctx.fillRect(svpMid, yMid - rowH / 2, buyW, rowH);
       }
-      if (sellW > 0.5) {
-        ctx.fillStyle = "rgba(255, 70, 70, 0.75)";
-        ctx.fillRect(svpMid - sellW, yMid - 1, sellW, 2);
+      if (sellW > 0.4) {
+        ctx.fillStyle = "rgba(255, 70, 70, 0.8)";
+        ctx.fillRect(svpMid - sellW, yMid - rowH / 2, sellW, rowH);
       }
     }
 
@@ -468,8 +460,8 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
     ctx.fillStyle = "rgba(255,255,255,0.4)";
     ctx.font = "9px monospace";
     ctx.textAlign = "left";
-    for (let i = 0; i <= 10; i++) {
-      const p = meta.minPrice + ((meta.maxPrice - meta.minPrice) * i) / 10;
+    for (let i = 0; i <= 8; i++) {
+      const p = meta.minPrice + ((meta.maxPrice - meta.minPrice) * i) / 8;
       const y = priceToY(p, meta, height);
       ctx.fillText(formatPrice(p, meta.binSize), priceAxisX + 4, y + 3);
       ctx.strokeStyle = "rgba(255,255,255,0.03)";
@@ -753,7 +745,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
           ))}
         </div>
         <span className="text-[10px] text-white/45 hidden xl:inline">
-          {intervalId} columns · drag price axis to zoom
+          dots {intervalId} · heat is live L2
         </span>
         {(currentPrice || tickerPrice) > 0 && (
           <span className="text-xs font-mono text-red-400 shrink-0">
@@ -874,7 +866,7 @@ export function LiquidityHeatmap({ coin, locked = false, className }: LiquidityH
         </div>
 
         {/* Trade tape */}
-        <div className="w-44 shrink-0 bg-[#0c0c0c] border-l border-[#2a2a2a] flex flex-col hidden md:flex">
+        <div className="w-40 shrink-0 bg-[#0c0c0c] border-l border-[#2a2a2a] flex-col hidden 2xl:flex">
           <div className="px-2 py-1.5 border-b border-[#2a2a2a] text-[10px] font-semibold text-white/60 flex items-center gap-1">
             <AlertTriangle className="h-3 w-3 text-amber-400" />
             Trades

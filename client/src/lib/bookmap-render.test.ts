@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOKMAP_PAD, bookmapHeatColor, isPriceScaleX, plotRightEdge, priceToY, yToPrice } from "./bookmap-render";
+import { BOOKMAP_PAD, blur1d, bookmapHeatColor, bookmapHeatRgb, isPriceScaleX, plotRightEdge, priceToY, yToPrice } from "./bookmap-render";
 
 const meta = { midPrice: 100, minPrice: 90, maxPrice: 110, binSize: 1, priceBins: 20 };
 
@@ -22,5 +22,19 @@ describe("price axis mapping", () => {
     expect(bookmapHeatColor(0)).toMatch(/^rgb\(/);
     expect(bookmapHeatColor(1)).toMatch(/^rgb\(/);
     expect(bookmapHeatColor(0.95)).toMatch(/rgb\(/);
+    expect(bookmapHeatRgb(0)).toEqual([11, 18, 28]);
+  });
+
+  it("blurs a spike into neighboring bins", () => {
+    const out = blur1d([0, 0, 1, 0, 0], 1);
+    expect(out[2]).toBeGreaterThan(out[1]);
+    expect(out[1]).toBeGreaterThan(out[0]);
+  });
+
+  it("maps typical book size to cyan, not the red wall color", () => {
+    const cyan = bookmapHeatRgb(0.12);
+    const wall = bookmapHeatRgb(0.95);
+    expect(cyan[2]).toBeGreaterThan(cyan[0]);
+    expect(wall[0]).toBeGreaterThan(wall[2]);
   });
 });

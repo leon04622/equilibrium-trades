@@ -27,32 +27,49 @@ export type HeatmapTrade = {
   timestamp: number;
 };
 
-export const PRICE_BINS = 120;
+/** Enough bins that a ~1–2% mid span paints thin walls, not Lego bricks. */
+export const PRICE_BINS = 360;
+
+/** Tiny smear — keep dark gaps between ticks so walls stay thin. */
+export const HEAT_KERNEL_SIGMA = 0.42;
 
 export type StickyPriceWindow = {
   minPrice: number;
   maxPrice: number;
 };
 
-/** Visible book min/max plus a little pad — Bookmap zooms to depth, not a % of mid. */
+/**
+ * Bookmap price axis is centered on last/mid with a percent zoom.
+ * Fitting only nearby L2 rungs parks mid at the bottom and fatten every tick.
+ */
 export function bookFittedWindow(
-  snapshot: OrderBookSnapshot,
+  snapshot: OrderBookSnapshot | null | undefined,
   midPrice: number,
   rangePct: number,
 ): StickyPriceWindow {
-  const prices = [
-    ...snapshot.bids.map((l) => l.price),
-    ...snapshot.asks.map((l) => l.price),
-  ].filter((p) => p > 0);
-  let min = prices.length ? Math.min(...prices) : midPrice * 0.997;
-  let max = prices.length ? Math.max(...prices) : midPrice * 1.003;
-  if (!(max > min)) {
-    min = midPrice * 0.997;
-    max = midPrice * 1.003;
+  const spanFrac = Math.max(0.0008, Math.min(0.03, rangePct));
+  let zoomSpan = Math.abs(midPrice) * spanFrac;
+  const bids = (snapshot?.bids ?? []).filter((l) => l.price > 0).slice(0, 50);
+  const asks = (snapshot?.asks ?? []).filter((l) => l.price > 0).slice(0, 50);
+  if (bids.length && asks.length) {
+    const bidSpan = midPrice - bids[bids.length - 1].price;
+    const askSpan = asks[asks.length - 1].price - midPrice;
+    const fit = Math.max(bidSpan, askSpan, Math.abs(midPrice) * 0.0006) * 1.12;
+    if (spanFrac <= 0.0038) zoomSpan = Math.max(zoomSpan, fit);
+    else zoomSpan = Math.max(zoomSpan, fit * 0.35);
   }
-  const span = max - min;
-  const pad = span * (0.04 + Math.max(0.003, Math.min(0.05, rangePct)) * 6);
-  return { minPrice: min - pad, maxPrice: max + pad };
+  return { minPrice: midPrice - zoomSpan, maxPrice: midPrice + zoomSpan };
+}
+
+function addKernel(bins: number[], idx: number, size: number, sigma = HEAT_KERNEL_SIGMA): void {
+  if (!(size > 0) || bins.length === 0) return;
+  const radius = Math.max(1, Math.ceil(sigma * 3));
+  const inv = 1 / (sigma * sigma);
+  for (let i = idx - radius; i <= idx + radius; i++) {
+    if (i < 0 || i >= bins.length) continue;
+    const d = i - idx;
+    bins[i] += size * Math.exp(-0.5 * d * d * inv);
+  }
 }
 
 export function clampPriceWindow(
@@ -199,34 +216,29 @@ export function buildHeatmapFromSnapshots(
   };
 
   const heatmap: HeatmapCell[][] = [];
+  const inv = binSize > 0 ? 1 / binSize : 0;
 
   for (const snapshot of snapshots) {
+    const bidVol = new Array(PRICE_BINS).fill(0);
+    const askVol = new Array(PRICE_BINS).fill(0);
+    for (const bid of snapshot.bids) {
+      const idx = Math.floor((bid.price - minPrice) * inv);
+      if (idx >= 0 && idx < PRICE_BINS) addKernel(bidVol, idx, bid.size);
+    }
+    for (const ask of snapshot.asks) {
+      const idx = Math.floor((ask.price - minPrice) * inv);
+      if (idx >= 0 && idx < PRICE_BINS) addKernel(askVol, idx, ask.size);
+    }
     const column: HeatmapCell[] = [];
-
     for (let bin = 0; bin < PRICE_BINS; bin++) {
-      const binMin = minPrice + bin * binSize;
-      const binMax = binMin + binSize;
-      const binMid = (binMin + binMax) / 2;
-
-      let bidVolume = 0;
-      let askVolume = 0;
-
-      for (const bid of snapshot.bids) {
-        if (bid.price >= binMin && bid.price < binMax) bidVolume += bid.size;
-      }
-      for (const ask of snapshot.asks) {
-        if (ask.price >= binMin && ask.price < binMax) askVolume += ask.size;
-      }
-
       column.push({
-        priceLevel: binMid,
+        priceLevel: minPrice + (bin + 0.5) * binSize,
         time: snapshot.timestamp,
-        bidVolume,
-        askVolume,
-        totalVolume: bidVolume + askVolume,
+        bidVolume: bidVol[bin],
+        askVolume: askVol[bin],
+        totalVolume: bidVol[bin] + askVol[bin],
       });
     }
-
     heatmap.push(column);
   }
 

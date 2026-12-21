@@ -30,10 +30,11 @@ describe("stickyPriceWindow", () => {
     expect(moved.minPrice).toBeCloseTo(101.2 * 0.99, 5);
   });
 
-  it("fits the Y axis to the live book instead of a wide percent of mid", () => {
+  it("centers the Y axis on mid and fits a tight zoom to the near book", () => {
     const book = snap(1, 100, 99.4, 100.6);
-    const win = stickyPriceWindow(100, 0.02, null, book);
-    expect(win.maxPrice - win.minPrice).toBeLessThan(4);
+    const win = stickyPriceWindow(100, 0.002, null, book);
+    expect((win.minPrice + win.maxPrice) / 2).toBeCloseTo(100, 5);
+    expect(win.maxPrice - win.minPrice).toBeLessThan(2);
     expect(win.minPrice).toBeLessThan(99.4);
     expect(win.maxPrice).toBeGreaterThan(100.6);
   });
@@ -55,6 +56,23 @@ describe("zoomPriceWindow", () => {
 });
 
 describe("buildHeatmapFromSnapshots", () => {
+  it("smears a resting wall across neighboring price bins", () => {
+    const book: OrderBookSnapshot = {
+      timestamp: 1,
+      bids: [{ price: 100, size: 40 }],
+      asks: [{ price: 101, size: 1 }],
+    };
+    const { heatmap, meta } = buildHeatmapFromSnapshots([book], 0.02);
+    expect(meta).toBeTruthy();
+    const col = heatmap[0];
+    const hot = col.reduce((m, c, i) => (c.totalVolume > m.v ? { i, v: c.totalVolume } : m), {
+      i: 0,
+      v: 0,
+    });
+    expect(col[hot.i - 1]?.totalVolume ?? 0).toBeGreaterThan(0);
+    expect(col[hot.i + 1]?.totalVolume ?? 0).toBeGreaterThan(0);
+  });
+
   it("keeps historical heat on the same price bins across a small mid drift", () => {
     const a = snap(1, 100, 99, 101);
     const b = snap(2, 100.2, 99, 101);
