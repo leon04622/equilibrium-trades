@@ -101,6 +101,8 @@ export function useSubscription() {
   const isFree = subscriptionHydrated && isPro === false && !masterBypass;
 
   const hasAccess = (feature: PremiumFeature): boolean => {
+    // Public browse: Pro pages (signals, heatmap, vault, AI overlays) render without a wallet.
+    if (!syncEnabled) return true;
     if (isPro === null || isMentoring === null) return false;
     switch (feature) {
       case "ai_signals":
