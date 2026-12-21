@@ -149,6 +149,9 @@ describe("right-edge flag", () => {
     expect(signal?.tradeable).toBe(false);
     expect(signal?.educationalNote).toContain("below the pool");
     expect(signal?.whatToWatch).toContain("5m close above the upper boundary");
+    expect(signal?.whyDetected?.toLowerCase()).toContain("bull flag");
+    expect(signal?.invalidation?.toLowerCase()).toContain("invalid");
+    expect(signal?.risks?.toLowerCase()).toContain("fees");
     expect(signal?.sketch?.levels).toHaveLength(3);
     const bear = flag(32, 5, true);
     const short = (await analyzeEducationalUniversal("TEST-BEAR", "5m", bear)).find((s) => s.patternName === "Bear Flag");

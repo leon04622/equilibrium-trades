@@ -260,10 +260,10 @@ export default function Trading({ visible = true }: TradingProps) {
           ? "Long"
           : "Short";
       toast({
-        title: `${sideLabel} position opened`,
+        title: order.demo ? `Demo ${sideLabel} filled` : `${sideLabel} position opened`,
         description: `${order.qty} ${displaySymbol} @ ${
           order.price > 0 ? order.price.toLocaleString() : "market"
-        }`,
+        }${order.demo ? " · practice only" : ""}`,
       });
     },
     [toast, displaySymbol],
