@@ -63,6 +63,11 @@ describe("educational levels", () => {
         { a: start, b: entry, role: "channel" as const },
         { a: entry, b: { time: start.time + 540, price: 96 }, role: "target" as const },
       ],
+      levels: [
+        { price: 102, role: "entry" as const },
+        { price: 106, role: "tp" as const },
+        { price: 98, role: "sl" as const },
+      ],
     };
     const scale = {
       width: () => 600, timeToIndex: () => 32, timeToCoordinate: (t: number) => (t - start.time) / 6,
@@ -78,10 +83,12 @@ describe("educational levels", () => {
       sketch,
     } as unknown as ComponentProps<typeof PatternAiOutline>));
     expect(svg).toContain('data-testid="pattern-ai-outline-trade"');
-    expect(svg).toContain("rgba(250, 204, 21, 0.28)");
-    expect(svg).toContain("opacity-[0.42]");
-    expect(svg).not.toContain("data-level-label");
-    expect(svg).not.toContain('data-role="target"');
+    expect(svg).toContain("rgba(250, 204, 21, 0.78)");
+    expect(svg).toContain("opacity-[0.88]");
+    expect(svg).toContain('data-role="target"');
+    expect(svg).toContain("TP 106");
+    expect(svg).toContain("SL 98");
+    expect(svg).not.toContain("data-level-label=\"entry\"");
   });
 
   it("hides forming Entry/TP/SL rails when a live position already owns those lines", () => {

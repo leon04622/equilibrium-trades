@@ -348,7 +348,6 @@ function ChartPatternOutlines({
           chartReadyTick={chartVersion}
           frozen
           tone="trade"
-          hideLevels
           orderGutter={orderGutter}
         />
       ) : null}
