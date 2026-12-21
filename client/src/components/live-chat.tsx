@@ -27,6 +27,7 @@ const quickReplies = [
   "How do I connect my wallet?",
   "Explain the 21/200 SMA strategy",
   "What is the liquidity heatmap?",
+  "Where is liquidity radar?",
   "How do I upgrade my plan?",
 ];
 

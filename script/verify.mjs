@@ -105,6 +105,13 @@ try {
     throw new Error("candles expected non-empty array");
   console.log("verify: ✓ GET /api/hyperliquid/candles/BTC");
 
+  const radar = await fetch(`${base}/api/liquidity-radar?coin=BTC`);
+  if (!radar.ok) throw new Error(`/api/liquidity-radar ${radar.status}`);
+  const radarBody = await radar.json();
+  if (radarBody?.coin !== "BTC" || !radarBody?.report || !Array.isArray(radarBody.report.walls))
+    throw new Error(`/api/liquidity-radar expected BTC report with walls`);
+  console.log("verify: ✓ GET /api/liquidity-radar");
+
   // Ensures bundled CJS + p-limit (educational scan) work — regression caught on Railway.
   // Patterns are Pro-gated; use the built-in master bypass wallet so CI can still exercise the scanner.
   const pat = await fetch(

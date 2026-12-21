@@ -5,6 +5,7 @@ import {
   type HeatmapGridMeta,
   type HeatmapTrade,
   type OrderBookSnapshot,
+  type StickyPriceWindow,
 } from "@shared/heatmap-grid";
 
 export type HeatmapData = HeatmapCell;
@@ -43,8 +44,9 @@ class RingBuffer<T> {
 class HeatmapStorage {
   private snapshots: Map<string, RingBuffer<OrderBookSnapshot>> = new Map();
   private trades: Map<string, RingBuffer<HeatmapTrade>> = new Map();
-  private readonly SNAPSHOT_CAPACITY = 300;
-  private readonly TRADE_CAPACITY = 200;
+  private windows: Map<string, StickyPriceWindow> = new Map();
+  private readonly SNAPSHOT_CAPACITY = 600;
+  private readonly TRADE_CAPACITY = 300;
   getBuffer(coin: string): RingBuffer<OrderBookSnapshot> {
     if (!this.snapshots.has(coin)) {
       this.snapshots.set(coin, new RingBuffer(this.SNAPSHOT_CAPACITY));
@@ -76,8 +78,37 @@ class HeatmapStorage {
     return all.slice(-limit);
   }
 
+  repeatLatest(coin: string, minAgeMs = 220): boolean {
+    const all = this.getSnapshots(coin);
+    const last = all[all.length - 1];
+    if (!last) return false;
+    if (Date.now() - last.timestamp < minAgeMs) return false;
+    this.addSnapshot(coin, {
+      timestamp: Date.now(),
+      bids: last.bids,
+      asks: last.asks,
+    });
+    return true;
+  }
+
+  lastBook(coin: string): OrderBookSnapshot | null {
+    const all = this.getSnapshots(coin);
+    return all[all.length - 1] ?? null;
+  }
+
   generateHeatmapData(coin: string, rangePct: number = 0.012) {
-    return buildHeatmapFromSnapshots(this.getSnapshots(coin), rangePct);
+    const built = buildHeatmapFromSnapshots(
+      this.getSnapshots(coin),
+      rangePct,
+      this.windows.get(coin) ?? null,
+    );
+    if (built.meta) {
+      this.windows.set(coin, {
+        minPrice: built.meta.minPrice,
+        maxPrice: built.meta.maxPrice,
+      });
+    }
+    return built;
   }
 
   detectLargeOrders(coin: string, threshold: number = 2.5) {
@@ -87,6 +118,7 @@ class HeatmapStorage {
   clear(coin: string): void {
     this.getBuffer(coin).clear();
     this.getTradeBuffer(coin).clear();
+    this.windows.delete(coin);
   }
 }
 
