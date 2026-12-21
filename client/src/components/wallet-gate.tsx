@@ -5,7 +5,7 @@ import { WalletAccountPicker } from "@/components/wallet-account-picker";
 import { RabbyMobileConnectHelp } from "@/components/rabby-mobile-connect-help";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Wallet, Smartphone, Monitor, ArrowRight, Loader2, Mail, CheckCircle2, TrendingUp, Shield, Zap, AlertCircle, BookOpen, GraduationCap, CreditCard } from "lucide-react";
+import { Wallet, Smartphone, Monitor, ArrowRight, Loader2, Mail, CheckCircle2, TrendingUp, Shield, Zap, AlertCircle, BookOpen, GraduationCap, CreditCard, Film } from "lucide-react";
 
 /** `/admin` Command Center requires a connected wallet (server verifies master via `ADMIN_EQUILIBRIUM_MASTER_WALLET`). */
 const PUBLIC_PATHS = [
@@ -17,6 +17,7 @@ const PUBLIC_PATHS = [
   "/liquidity",
   "/heatmap",
   "/signals",
+  "/videos",
 ];
 
 function normalizePath(pathname: string): string {
@@ -253,11 +254,17 @@ export function WalletGate({ children }: { children: React.ReactNode }) {
           <div className="flex-1 h-px bg-border" />
         </div>
 
-        <div className="w-full grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="w-full grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Button asChild variant="outline" className="justify-start gap-2">
             <Link to="/trading">
               <TrendingUp className="h-4 w-4" />
               Browse trading
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="justify-start gap-2">
+            <Link to="/videos">
+              <Film className="h-4 w-4" />
+              Walkthroughs
             </Link>
           </Button>
           <Button asChild variant="outline" className="justify-start gap-2">
@@ -280,7 +287,7 @@ export function WalletGate({ children }: { children: React.ReactNode }) {
             Need help before connecting?
           </div>
           <p className="mt-1 leading-relaxed">
-            You can still browse the trading workspace, courses, pricing, and deposit guide without connecting a wallet first.
+            You can still browse trading, spoken walkthroughs on Videos, courses, pricing, and the deposit guide without connecting a wallet first.
           </p>
         </div>
 
