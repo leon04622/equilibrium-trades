@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Activity, ArrowDownToLine, ArrowUpToLine, BookOpen, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { SubscriptionGuard } from "@/components/SubscriptionGuard";
@@ -44,7 +44,8 @@ function RadarContent() {
       if (!res.ok) throw new Error("Radar unavailable");
       return res.json();
     },
-    refetchInterval: 3000,
+    refetchInterval: 12_000,
+    placeholderData: keepPreviousData,
   });
 
   const scanQuery = useQuery<{ markets: LiquidityRadarPayload[] }>({
@@ -54,7 +55,8 @@ function RadarContent() {
       if (!res.ok) throw new Error("Scan unavailable");
       return res.json();
     },
-    refetchInterval: 5000,
+    refetchInterval: 20_000,
+    placeholderData: keepPreviousData,
   });
 
   const payload = radarQuery.data;
@@ -76,7 +78,7 @@ function RadarContent() {
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              The squeeze sheet — read it like a live stream. Updates every few seconds.
+              The squeeze sheet — a thesis is held for about a minute unless the book reverses it.
             </p>
           </div>
         </div>
@@ -130,7 +132,8 @@ function RadarContent() {
           <span className="flex items-center gap-1.5">
             <Activity className="h-3.5 w-3.5" />
             {payload?.sources.hyperliquid ? "Live book" : "Waiting"}
-            {ageSec != null ? ` · ${ageSec}s ago` : ""}
+            {ageSec != null ? ` · mid ${ageSec}s ago` : ""}
+            {briefing?.held ? " · thesis held" : ""}
           </span>
           <span className="font-mono">{report ? `${coin} ${formatPx(report.mid)}` : coin}</span>
         </div>
