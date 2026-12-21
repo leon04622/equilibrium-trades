@@ -5,7 +5,7 @@ export const BOOKMAP_PAD = {
   left: 6,
   top: 4,
   bottom: 22,
-  cob: 24,
+  cob: 56,
   priceAxis: 52,
   svp: 44,
 } as const;

@@ -27,7 +27,66 @@ export type HeatmapTrade = {
   timestamp: number;
 };
 
-const PRICE_BINS = 60;
+export const PRICE_BINS = 80;
+
+export type StickyPriceWindow = {
+  minPrice: number;
+  maxPrice: number;
+};
+
+/** Visible book min/max plus a little pad — Bookmap zooms to depth, not a % of mid. */
+export function bookFittedWindow(
+  snapshot: OrderBookSnapshot,
+  midPrice: number,
+  rangePct: number,
+): StickyPriceWindow {
+  const prices = [
+    ...snapshot.bids.map((l) => l.price),
+    ...snapshot.asks.map((l) => l.price),
+  ].filter((p) => p > 0);
+  let min = prices.length ? Math.min(...prices) : midPrice * 0.997;
+  let max = prices.length ? Math.max(...prices) : midPrice * 1.003;
+  if (!(max > min)) {
+    min = midPrice * 0.997;
+    max = midPrice * 1.003;
+  }
+  const span = max - min;
+  const pad = span * (0.04 + Math.max(0.003, Math.min(0.05, rangePct)) * 6);
+  return { minPrice: min - pad, maxPrice: max + pad };
+}
+
+/** Keep the Y axis still like Bookmap until mid walks near the edge or zoom changes. */
+export function stickyPriceWindow(
+  midPrice: number,
+  rangePct: number,
+  prev: StickyPriceWindow | null,
+  snapshot?: OrderBookSnapshot | null,
+): StickyPriceWindow {
+  const desired = snapshot
+    ? bookFittedWindow(snapshot, midPrice, rangePct)
+    : (() => {
+        const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
+        return {
+          minPrice: midPrice * (1 - clampedRange),
+          maxPrice: midPrice * (1 + clampedRange),
+        };
+      })();
+  if (!prev) return desired;
+
+  const prevSpan = prev.maxPrice - prev.minPrice;
+  const desiredSpan = desired.maxPrice - desired.minPrice;
+  if (prevSpan <= 0 || Math.abs(prevSpan - desiredSpan) / desiredSpan > 0.28) {
+    return desired;
+  }
+
+  const innerLow = prev.minPrice + prevSpan * 0.18;
+  const innerHigh = prev.maxPrice - prevSpan * 0.18;
+  if (midPrice >= innerLow && midPrice <= innerHigh) {
+    return prev;
+  }
+
+  return desired;
+}
 
 export function parseOrderBookLevels(
   levels: unknown,
@@ -56,10 +115,11 @@ function midFromSnapshot(snapshot: OrderBookSnapshot): number {
   return bestBid || bestAsk || 0;
 }
 
-/** Fixed price grid anchored to latest mid (Bookmap-style stable Y axis). */
+/** Fixed price grid with a sticky window so historical heat does not jump. */
 export function buildHeatmapFromSnapshots(
   snapshots: OrderBookSnapshot[],
   rangePct: number = 0.012,
+  sticky: StickyPriceWindow | null = null,
 ): { heatmap: HeatmapCell[][]; meta: HeatmapGridMeta | null } {
   if (snapshots.length === 0) return { heatmap: [], meta: null };
 
@@ -67,9 +127,9 @@ export function buildHeatmapFromSnapshots(
   const midPrice = midFromSnapshot(latest);
   if (midPrice <= 0) return { heatmap: [], meta: null };
 
-  const clampedRange = Math.max(0.003, Math.min(0.05, rangePct));
-  const minPrice = midPrice * (1 - clampedRange);
-  const maxPrice = midPrice * (1 + clampedRange);
+  const window = stickyPriceWindow(midPrice, rangePct, sticky, latest);
+  const minPrice = window.minPrice;
+  const maxPrice = window.maxPrice;
   const binSize = (maxPrice - minPrice) / PRICE_BINS;
 
   const meta: HeatmapGridMeta = {

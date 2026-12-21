@@ -40,6 +40,16 @@ test.describe("api", () => {
     expect(body).toMatchObject({ status: "ok" });
   });
 
+  test("GET /api/liquidity-radar returns walls and events", async ({ request }) => {
+    const res = await request.get("/api/liquidity-radar?coin=BTC");
+    expect(res.ok()).toBeTruthy();
+    const body = await res.json();
+    expect(body.coin).toBe("BTC");
+    expect(body.report).toHaveProperty("walls");
+    expect(body.report).toHaveProperty("events");
+    expect(body.report).toHaveProperty("summary");
+  });
+
   test("GET /api/stripe/config returns publishableKey field", async ({ request }) => {
     const res = await request.get("/api/stripe/config");
     expect(res.ok()).toBeTruthy();
