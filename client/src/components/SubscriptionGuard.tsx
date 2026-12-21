@@ -13,6 +13,11 @@ export function SubscriptionGuard({ children }: { children: React.ReactNode }) {
   const { isConnected, connect } = useWallet();
   const { isPro, isLoading, isSyncError, refetch } = useSubscription();
 
+  // Local `npm run dev` matches WalletGate: browse Tools without a Pro wallet.
+  if (import.meta.env.DEV) {
+    return <>{children}</>;
+  }
+
   if (!isConnected) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center p-6">

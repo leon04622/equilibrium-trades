@@ -8,7 +8,8 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 has no Chromium build for GitHub's ubuntu-26.04 image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

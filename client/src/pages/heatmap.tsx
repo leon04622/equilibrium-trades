@@ -55,7 +55,7 @@ function HeatmapContent() {
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Real-time order flow visualization for all assets
+              Bookmap-style heat: sticky price axis, time that keeps walking, live depth on the right, last prints in yellow
             </p>
           </div>
         </div>
@@ -136,7 +136,21 @@ function HeatmapContent() {
                 <div className="h-4 w-4 border border-dashed border-white/60 mt-0.5 shrink-0" />
                 <div>
                   <p className="font-medium">White dashed line</p>
-                  <p className="text-muted-foreground">Current price (red tag on the right)</p>
+                  <p className="text-muted-foreground">Current mid (red tag on the right)</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <div className="h-0.5 w-8 bg-[#f5c518] mt-1.5 shrink-0" />
+                <div>
+                  <p className="font-medium">Yellow path</p>
+                  <p className="text-muted-foreground">Last traded prints through time</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <div className="h-4 w-6 rounded-sm bg-green-500/40 mt-0.5 shrink-0" />
+                <div>
+                  <p className="font-medium">COB column</p>
+                  <p className="text-muted-foreground">Live resting book on the right — green bids, red offers, bar width = size</p>
                 </div>
               </div>
               <div className="flex items-start gap-2">

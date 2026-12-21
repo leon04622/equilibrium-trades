@@ -43,6 +43,7 @@ const Candles = lazy(() => import("@/pages/candles"));
 const Learn = lazy(() => import("@/pages/learn"));
 const Signals = lazy(() => import("@/pages/signals"));
 const Heatmap = lazy(() => import("@/pages/heatmap"));
+const LiquidityRadar = lazy(() => import("@/pages/liquidity-radar"));
 const EducationalVault = lazy(() => import("@/pages/EducationalVault"));
 const Docs = lazy(() => import("@/pages/Docs"));
 const DepositGuide = lazy(() => import("@/pages/DepositGuide"));
@@ -66,6 +67,7 @@ const PAGE_META: Array<{ match: (pathname: string) => boolean; title: string; su
   { match: (pathname) => pathname.startsWith("/videos"), title: "Educational Vault", subtitle: "Premium lessons and walkthroughs for subscribed members." },
   { match: (pathname) => pathname.startsWith("/signals"), title: "AI Signals", subtitle: "Review live pattern opportunities with more context." },
   { match: (pathname) => pathname.startsWith("/heatmap"), title: "Heatmap", subtitle: "Track liquidity and hidden pressure across the book." },
+  { match: (pathname) => pathname.startsWith("/liquidity"), title: "Liquidity read", subtitle: "One-page squeeze reading: where longs or shorts are likely to get pushed." },
   { match: (pathname) => pathname.startsWith("/journal"), title: "Journal", subtitle: "Review decisions and reinforce disciplined execution." },
   { match: (pathname) => pathname.startsWith("/portfolio"), title: "Portfolio", subtitle: "Keep balances, exposure, and performance in view." },
   { match: (pathname) => pathname.startsWith("/funding"), title: "Funding", subtitle: "Deposit and withdraw from one dedicated transaction screen." },
@@ -234,6 +236,8 @@ function TradingLayout() {
                 <Route path="/learn" element={<Learn />} />
                 <Route path="/signals" element={<Signals />} />
                 <Route path="/heatmap" element={<Heatmap />} />
+                <Route path="/liquidity" element={<LiquidityRadar />} />
+                <Route path="/liquidity-report" element={<LiquidityRadar />} />
                 <Route path="/videos" element={<EducationalVault />} />
                 <Route path="/docs" element={<Docs />} />
                 <Route path="/guide/deposit" element={<DepositGuide />} />

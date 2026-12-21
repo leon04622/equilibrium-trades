@@ -42,6 +42,7 @@ class HyperliquidHeatmapFeed {
   private refCount = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private fallbackInterval: ReturnType<typeof setInterval> | null = null;
+  private columnInterval: ReturnType<typeof setInterval> | null = null;
   private lastBroadcast = 0;
   private dirty = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -59,6 +60,7 @@ class HyperliquidHeatmapFeed {
       this.refCount = 0;
       this.connect(coin);
       this.startFallback(coin);
+      this.startColumnClock(coin);
     }
     this.refCount++;
   }
@@ -78,7 +80,7 @@ class HyperliquidHeatmapFeed {
       this.ws?.send(
         JSON.stringify({
           method: "subscribe",
-          subscription: { type: "l2Book", coin, nLevels: 50 },
+          subscription: { type: "l2Book", coin, nLevels: 100 },
         }),
       );
       this.ws?.send(
@@ -171,6 +173,17 @@ class HyperliquidHeatmapFeed {
     this.onUpdate();
   }
 
+  private startColumnClock(coin: string): void {
+    if (this.columnInterval) {
+      clearInterval(this.columnInterval);
+      this.columnInterval = null;
+    }
+    this.columnInterval = setInterval(() => {
+      if (this.refCount === 0 || this.coin !== coin) return;
+      if (heatmapStorage.repeatLatest(coin)) this.markDirty();
+    }, BROADCAST_MS);
+  }
+
   private startFallback(coin: string): void {
     if (this.fallbackInterval) return;
     this.fallbackInterval = setInterval(async () => {
@@ -209,6 +222,10 @@ class HyperliquidHeatmapFeed {
     if (this.fallbackInterval) {
       clearInterval(this.fallbackInterval);
       this.fallbackInterval = null;
+    }
+    if (this.columnInterval) {
+      clearInterval(this.columnInterval);
+      this.columnInterval = null;
     }
     this.coin = null;
   }
@@ -309,6 +326,7 @@ class HeatmapWebSocketManager {
     );
     const largeOrders = heatmapStorage.detectLargeOrders(client.coin);
     const recentTrades = heatmapStorage.getRecentTrades(client.coin);
+    const lastBook = heatmapStorage.lastBook(client.coin);
 
     client.ws.send(
       JSON.stringify({
@@ -321,6 +339,8 @@ class HeatmapWebSocketManager {
           recentTrades,
           currentPrice: meta?.midPrice ?? 0,
           timestamp: Date.now(),
+          bids: lastBook?.bids ?? [],
+          asks: lastBook?.asks ?? [],
         },
       }),
     );
