@@ -8,11 +8,13 @@ import { useWallet } from "@/lib/wallet-context";
 import {
   placeOrder as placeHyperliquidOrder,
   setLeverage,
+  getAccountState,
   getCoinMaxLeverage,
   getCoinSzDecimals,
   isSpotCoin,
   roundOrderSizeForCoin,
 } from "@/lib/hyperliquid-client";
+import { existingPositionIsCross } from "@/lib/hyperliquid-order-wire";
 import { useToast } from "@/hooks/use-toast";
 import { useTradeHandshake } from "@/components/trade-handshake-context";
 import { saveTradeToJournal } from "@/lib/TradeExecution";
@@ -101,6 +103,11 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const handleSubmit = async (isBuy: boolean) => {
     const ready = await ensureTradeReady();
     if (!ready) {
+      toast({
+        title: "Trading setup needed",
+        description: "Finish the wallet prompts (or reopen the setup dialog) before placing an order.",
+        variant: "destructive",
+      });
       return;
     }
 
@@ -156,7 +163,10 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     try {
       // Set leverage before placing order (perps only — spot has no leverage)
       if (!isSpot) {
-        await setLeverage(signer, coin, leverage, true);
+        const wallet = await signer.getAddress();
+        const state = await getAccountState(wallet);
+        const isCross = existingPositionIsCross(state?.assetPositions, coin);
+        await setLeverage(signer, coin, leverage, isCross);
       }
 
       const result = await placeHyperliquidOrder(signer, {
