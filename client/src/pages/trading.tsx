@@ -27,6 +27,7 @@ import { coinToTradingViewSymbol } from "@/lib/tradingview-symbol";
 import { persistTradingViewWorkspace } from "@/lib/tradingview-chart-url";
 import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
 import { pickFeaturedChartSignals, type PatternSketch } from "@shared/pattern-sketch";
+import { DEMO_CHANGED_EVENT, isDemoMode } from "@/lib/demo-trading-store";
 
 const LS_COIN = "eq_trading_coin";
 const LS_TF = "eq_trading_timeframe";
@@ -89,12 +90,19 @@ export default function Trading({ visible = true }: TradingProps) {
   const [mobileTab, setMobileTab] = useState<MobileTab>("chart");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isResolvingCoin, setIsResolvingCoin] = useState(false);
+  const [demoOn, setDemoOn] = useState(() => isDemoMode());
   const { toast } = useToast();
   const { updatePrices, refreshAccount, connected: tradingConnected } = useTrading();
   const { openPaywall } = usePaywall();
   const { hasAccess, isConnected } = useSubscription();
   const { address: walletAddr } = useWallet();
   const { pinOnFill } = useEntryPatternPins();
+
+  useEffect(() => {
+    const sync = () => setDemoOn(isDemoMode());
+    window.addEventListener(DEMO_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(DEMO_CHANGED_EVENT, sync);
+  }, []);
 
   const { pathname, search } = useLocation();
 
@@ -746,8 +754,7 @@ export default function Trading({ visible = true }: TradingProps) {
 
         {/* Right side - Order Entry Panel */}
         <div className={cn(
-          "border-l hidden min-h-0 flex-col bg-card/30 md:flex",
-          chartEngine === "hyperliquid" ? "w-64 xl:w-72" : "w-72 xl:w-80",
+          "border-l hidden min-h-0 flex-col bg-card/30 md:flex w-72 xl:w-80",
         )}>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -759,9 +766,11 @@ export default function Trading({ visible = true }: TradingProps) {
                 aiPatternStatus={aiPatternStatusForJournal}
               />
             </div>
-            <div className="shrink-0 border-t p-3">
-              <AccountEquity compact />
-            </div>
+            {!demoOn && (
+              <div className="shrink-0 border-t p-3">
+                <AccountEquity compact />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -800,9 +809,11 @@ export default function Trading({ visible = true }: TradingProps) {
                   aiPatternStatus={aiPatternStatusForJournal}
                 />
               </div>
-              <div className="shrink-0 px-2">
-                <AccountEquity compact />
-              </div>
+              {!demoOn && (
+                <div className="shrink-0 px-2">
+                  <AccountEquity compact />
+                </div>
+              )}
             </div>
           </SheetContent>
         </Sheet>
