@@ -59,7 +59,21 @@ export type LiquidityBriefing = {
   sellStopsBelow: StopPocket[];
   buyStopsAbove: StopPocket[];
   watch: string;
+  /** True when this call is carried forward so the page does not rewrite every poll. */
+  held: boolean;
+  heldSince: number;
 };
+
+export type SqueezeThesis = {
+  squeezeCall: LiquidityBriefing["squeezeCall"];
+  heldSince: number;
+};
+
+/** Keep a directional read on screen long enough to finish it. */
+export const SQUEEZE_HOLD_MS = 60_000;
+/** Flip short↔long only after the opposite call has lasted this long. */
+export const SQUEEZE_REVERSE_MS = 15_000;
+const PUSH_MARGIN = 2;
 
 export type LiquidityRadarReport = {
   mid: number;
@@ -306,6 +320,78 @@ export function inferStopPockets(
   };
 }
 
+export function holdSqueezeThesis(
+  rawCall: LiquidityBriefing["squeezeCall"],
+  previous: SqueezeThesis | null | undefined,
+  now = Date.now(),
+): SqueezeThesis & { held: boolean } {
+  if (!previous) return { squeezeCall: rawCall, heldSince: now, held: false };
+  if (rawCall === previous.squeezeCall) {
+    return { squeezeCall: rawCall, heldSince: previous.heldSince, held: true };
+  }
+  if (previous.squeezeCall === "none" && rawCall !== "none") {
+    return { squeezeCall: rawCall, heldSince: now, held: false };
+  }
+  const heldFor = now - previous.heldSince;
+  const reversed =
+    (previous.squeezeCall === "short_squeeze" && rawCall === "long_squeeze") ||
+    (previous.squeezeCall === "long_squeeze" && rawCall === "short_squeeze");
+  if (reversed && heldFor >= SQUEEZE_REVERSE_MS) {
+    return { squeezeCall: rawCall, heldSince: now, held: false };
+  }
+  if (heldFor >= SQUEEZE_HOLD_MS) {
+    return { squeezeCall: rawCall, heldSince: now, held: false };
+  }
+  return { squeezeCall: previous.squeezeCall, heldSince: previous.heldSince, held: true };
+}
+
+function thinBonus(wall: LiquidityWall | null): boolean {
+  return wall?.status === "thinning" || wall?.status === "imminent" || wall?.status === "pulled";
+}
+
+export function scorePush(input: {
+  nearestBidWall: LiquidityWall | null;
+  nearestAskWall: LiquidityWall | null;
+  squeeze: SqueezeBias;
+  squeezeScore: number;
+  events: RadarEvent[];
+}): { up: number; down: number; push: LiquidityBriefing["push"] } {
+  const { nearestBidWall, nearestAskWall, squeeze, squeezeScore, events } = input;
+  const askDist = nearestAskWall ? Math.abs(nearestAskWall.distanceBps) : 999;
+  const bidDist = nearestBidWall ? Math.abs(nearestBidWall.distanceBps) : 999;
+  const askThin = thinBonus(nearestAskWall);
+  const bidThin = thinBonus(nearestBidWall);
+
+  let up = 0;
+  let down = 0;
+  if (squeeze === "short_squeeze") up += 2 + squeezeScore;
+  if (squeeze === "long_squeeze") down += 2 + squeezeScore;
+
+  if (askThin && bidThin) {
+    const askEaten = nearestAskWall?.sizeChangePct ?? 0;
+    const bidEaten = nearestBidWall?.sizeChangePct ?? 0;
+    if (askEaten <= bidEaten - 12) up += 1.5;
+    else if (bidEaten <= askEaten - 12) down += 1.5;
+    else if (askDist + 1.5 < bidDist) up += 0.6;
+    else if (bidDist + 1.5 < askDist) down += 0.6;
+  } else {
+    if (askThin) up += 1.5;
+    if (bidThin) down += 1.5;
+  }
+
+  if (nearestBidWall && !bidThin && bidDist < askDist) up += 0.8;
+  if (nearestAskWall && !askThin && askDist < bidDist) down += 0.8;
+
+  const askSweep = events.some((e) => e.kind === "ask_sweep");
+  const bidSweep = events.some((e) => e.kind === "bid_sweep");
+  if (askSweep && !bidSweep) up += 1;
+  if (bidSweep && !askSweep) down += 1;
+
+  const push: LiquidityBriefing["push"] =
+    up - down >= PUSH_MARGIN ? "up" : down - up >= PUSH_MARGIN ? "down" : "two-sided";
+  return { up, down, push };
+}
+
 export function buildLiquidityBriefing(input: {
   mid: number;
   walls: LiquidityWall[];
@@ -314,33 +400,31 @@ export function buildLiquidityBriefing(input: {
   squeeze: SqueezeBias;
   squeezeScore: number;
   events: RadarEvent[];
+  previousThesis?: SqueezeThesis | null;
+  now?: number;
 }): LiquidityBriefing {
   const { mid, nearestBidWall, nearestAskWall, squeeze, squeezeScore, events } = input;
+  const now = input.now ?? Date.now();
   const pockets = inferStopPockets(mid, nearestBidWall, nearestAskWall);
-  const askDist = nearestAskWall ? Math.abs(nearestAskWall.distanceBps) : 999;
-  const bidDist = nearestBidWall ? Math.abs(nearestBidWall.distanceBps) : 999;
-  const askThin = nearestAskWall?.status === "thinning" || nearestAskWall?.status === "imminent" || nearestAskWall?.status === "pulled";
-  const bidThin = nearestBidWall?.status === "thinning" || nearestBidWall?.status === "imminent" || nearestBidWall?.status === "pulled";
-
-  let up = 0;
-  let down = 0;
-  if (squeeze === "short_squeeze") up += 2 + squeezeScore;
-  if (squeeze === "long_squeeze") down += 2 + squeezeScore;
-  if (askThin) up += 1.5;
-  if (bidThin) down += 1.5;
-  if (nearestBidWall && !bidThin && bidDist < askDist) up += 0.8;
-  if (nearestAskWall && !askThin && askDist < bidDist) down += 0.8;
-  if (events.some((e) => e.kind === "ask_sweep")) up += 1;
-  if (events.some((e) => e.kind === "bid_sweep")) down += 1;
-
-  const push: LiquidityBriefing["push"] =
-    up - down >= 1.2 ? "up" : down - up >= 1.2 ? "down" : "two-sided";
+  const { push: rawPush } = scorePush({
+    nearestBidWall,
+    nearestAskWall,
+    squeeze,
+    squeezeScore,
+    events,
+  });
 
   const magnetUp = pockets.buyStopsAbove[0]?.price ?? nearestAskWall?.price ?? null;
   const magnetDown = pockets.sellStopsBelow[0]?.price ?? nearestBidWall?.price ?? null;
 
-  const squeezeCall: LiquidityBriefing["squeezeCall"] =
-    push === "up" ? "short_squeeze" : push === "down" ? "long_squeeze" : squeeze === "balanced" ? "none" : squeeze;
+  const rawCall: LiquidityBriefing["squeezeCall"] =
+    rawPush === "up" ? "short_squeeze" : rawPush === "down" ? "long_squeeze" : "none";
+  const held = holdSqueezeThesis(rawCall, input.previousThesis, now);
+  const squeezeCall = held.squeezeCall;
+  const push: LiquidityBriefing["push"] =
+    squeezeCall === "short_squeeze" ? "up" : squeezeCall === "long_squeeze" ? "down" : "two-sided";
+  const askThin = thinBonus(nearestAskWall);
+  const bidThin = thinBonus(nearestBidWall);
 
   const headline =
     squeezeCall === "short_squeeze" && magnetUp != null
@@ -426,6 +510,8 @@ export function buildLiquidityBriefing(input: {
     sellStopsBelow: pockets.sellStopsBelow,
     buyStopsAbove: pockets.buyStopsAbove,
     watch,
+    held: held.held,
+    heldSince: held.heldSince,
   };
 }
 
@@ -441,8 +527,10 @@ export function buildLiquidityRadar(input: {
   bids: BookLevel[];
   asks: BookLevel[];
   previousWalls?: LiquidityWall[];
+  previousThesis?: SqueezeThesis | null;
   trades?: AggressorTrade[];
   venue: VenueFunding;
+  now?: number;
 }): LiquidityRadarReport {
   const { mid, venue } = input;
   const levels = [
@@ -531,6 +619,8 @@ export function buildLiquidityRadar(input: {
     squeeze: squeeze.bias,
     squeezeScore: squeeze.score,
     events,
+    previousThesis: input.previousThesis,
+    now: input.now,
   });
   const summary = briefing.headline + " — " + briefing.paragraphs[0];
 

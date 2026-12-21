@@ -6,6 +6,7 @@ import {
   type BookLevel,
   type LiquidityRadarPayload,
   type LiquidityWall,
+  type SqueezeThesis,
   type VenueFunding,
 } from "@shared/liquidity-radar";
 import { parseOrderBookLevels } from "@shared/heatmap-grid";
@@ -17,6 +18,7 @@ const SCAN_COINS = ["BTC", "ETH", "SOL"];
 type CacheEntry = {
   payload: LiquidityRadarPayload;
   walls: LiquidityWall[];
+  thesis: SqueezeThesis;
   fetchedAt: number;
 };
 
@@ -208,6 +210,7 @@ export async function refreshLiquidityRadar(coin: string): Promise<LiquidityRada
       bids,
       asks,
       previousWalls: prev?.walls,
+      previousThesis: prev?.thesis ?? null,
       trades: mapTrades(trades),
       venue,
     });
@@ -224,7 +227,15 @@ export async function refreshLiquidityRadar(coin: string): Promise<LiquidityRada
       venue,
       report,
     };
-    cache.set(key, { payload, walls: report.walls.filter((w) => w.status !== "pulled"), fetchedAt: Date.now() });
+    cache.set(key, {
+      payload,
+      walls: report.walls.filter((w) => w.status !== "pulled"),
+      thesis: {
+        squeezeCall: report.briefing.squeezeCall,
+        heldSince: report.briefing.heldSince,
+      },
+      fetchedAt: Date.now(),
+    });
     return payload;
   })();
 

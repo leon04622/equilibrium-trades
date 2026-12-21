@@ -3,8 +3,11 @@ import {
   annotateWallEvolution,
   buildLiquidityRadar,
   detectWalls,
+  holdSqueezeThesis,
   nearbyRoundLevels,
+  scorePush,
   scoreSqueeze,
+  SQUEEZE_HOLD_MS,
   type LiquidityWall,
   type VenueFunding,
 } from "./liquidity-radar";
@@ -112,6 +115,98 @@ describe("buildLiquidityRadar", () => {
     expect(report.briefing.headline.toLowerCase()).toContain("short squeeze");
     expect(report.briefing.readAloud.toLowerCase()).toContain("hunting the shorts");
     expect(report.briefing.paragraphs.join(" ")).toMatch(/stop/i);
+  });
+
+  it("does not rewrite a long-squeeze thesis on the next two-sided poll", () => {
+    const t0 = 5_000_000;
+    const first = buildLiquidityRadar({
+      mid: 100,
+      bids: [
+        { price: 99.95, size: 20, side: "bid" },
+        { price: 99.5, size: 1, side: "bid" },
+      ],
+      asks: [
+        { price: 100.05, size: 4, side: "ask" },
+        { price: 100.5, size: 1, side: "ask" },
+      ],
+      previousWalls: [wall({ price: 99.95, size: 40, side: "bid", distanceBps: -5 })],
+      venue: { ...emptyVenue, hyperliquidFunding: 0.0002, binanceLongShortRatio: 1.4 },
+      trades: [{ price: 99.96, size: 8, side: "ask", timestamp: t0 }],
+      now: t0,
+    });
+    expect(first.briefing.squeezeCall).toBe("long_squeeze");
+    const second = buildLiquidityRadar({
+      mid: 100,
+      bids: [
+        { price: 99.95, size: 18, side: "bid" },
+        { price: 99.5, size: 1, side: "bid" },
+      ],
+      asks: [
+        { price: 100.05, size: 18, side: "ask" },
+        { price: 100.5, size: 1, side: "ask" },
+      ],
+      previousWalls: first.walls,
+      previousThesis: { squeezeCall: first.briefing.squeezeCall, heldSince: first.briefing.heldSince },
+      venue: emptyVenue,
+      now: t0 + 4_000,
+    });
+    expect(second.briefing.squeezeCall).toBe("long_squeeze");
+    expect(second.briefing.held).toBe(true);
+  });
+});
+
+describe("holdSqueezeThesis", () => {
+  it("keeps a directional call instead of flipping to two-sided on the next poll", () => {
+    const t0 = 1_000_000;
+    const first = holdSqueezeThesis("long_squeeze", null, t0);
+    const next = holdSqueezeThesis("none", first, t0 + 5_000);
+    expect(next.squeezeCall).toBe("long_squeeze");
+    expect(next.held).toBe(true);
+  });
+
+  it("releases the call after the hold window", () => {
+    const t0 = 1_000_000;
+    const first = holdSqueezeThesis("long_squeeze", null, t0);
+    const next = holdSqueezeThesis("none", first, t0 + SQUEEZE_HOLD_MS);
+    expect(next.squeezeCall).toBe("none");
+    expect(next.held).toBe(false);
+  });
+
+  it("upgrades none to a directional call immediately", () => {
+    const t0 = 1_000_000;
+    const first = holdSqueezeThesis("none", null, t0);
+    const next = holdSqueezeThesis("short_squeeze", first, t0 + 1_000);
+    expect(next.squeezeCall).toBe("short_squeeze");
+  });
+});
+
+describe("scorePush", () => {
+  it("does not pick a side when both nearby walls are imminent", () => {
+    const { push } = scorePush({
+      nearestBidWall: wall({
+        price: 99.9,
+        size: 20,
+        side: "bid",
+        status: "imminent",
+        distanceBps: -2,
+        sizeChangePct: -5,
+      }),
+      nearestAskWall: wall({
+        price: 100.1,
+        size: 21,
+        side: "ask",
+        status: "imminent",
+        distanceBps: 2,
+        sizeChangePct: -4,
+      }),
+      squeeze: "balanced",
+      squeezeScore: 0,
+      events: [
+        { kind: "ask_sweep", title: "a", detail: "", price: 100.1, confidence: 0.5, urgency: "now" },
+        { kind: "bid_sweep", title: "b", detail: "", price: 99.9, confidence: 0.5, urgency: "now" },
+      ],
+    });
+    expect(push).toBe("two-sided");
   });
 });
 
