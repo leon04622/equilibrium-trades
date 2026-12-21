@@ -25,6 +25,9 @@ function formatSignedPct(v: number): string {
   return `${sign}${v.toFixed(2)}%`;
 }
 
+const PNL_SCALE_WIN = "/branding/pnl-scale-winning.jpg";
+const PNL_SCALE_LOSS = "/branding/pnl-scale-losing.jpg";
+
 type PnlCardProps = {
   label: string;
   value: string;
@@ -56,6 +59,49 @@ function PnlCard({ label, value, sub, tone, className }: PnlCardProps) {
         {value}
       </span>
       {sub ? <span className="text-[10px] text-muted-foreground tabular-nums">{sub}</span> : null}
+    </div>
+  );
+}
+
+function ScaleTradeCard({
+  tone,
+  amount,
+  sub,
+  testId,
+}: {
+  tone: "profit" | "loss" | "neutral";
+  amount: string;
+  sub?: string;
+  testId: string;
+}) {
+  const src = tone === "loss" ? PNL_SCALE_LOSS : PNL_SCALE_WIN;
+  const winning = tone !== "loss";
+  return (
+    <div
+      data-testid={testId}
+      className={cn(
+        "relative min-h-[7.25rem] min-w-[16rem] flex-[2.2] overflow-hidden rounded-lg border",
+        winning ? "border-emerald-400/35" : "border-rose-400/35",
+      )}
+    >
+      <img src={src} alt="" className="absolute inset-0 h-full w-full object-cover object-right" />
+      <div className="absolute inset-y-0 left-0 z-10 flex w-[42%] min-w-[9.5rem] flex-col justify-center bg-[#071018]/88 px-3 py-2">
+        <span className="text-[9px] font-semibold tracking-[0.22em] text-white/70">EQUILIBRIUM</span>
+        <span className="text-sm font-semibold tracking-wide text-white">
+          {winning ? "Winning trade" : "Losing trade"}
+        </span>
+        <span
+          className={cn(
+            "mt-1 inline-flex w-fit rounded-md border px-2.5 py-0.5 font-mono text-lg font-bold tabular-nums",
+            winning
+              ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
+              : "border-rose-400/50 bg-rose-500/20 text-rose-300",
+          )}
+        >
+          {amount}
+        </span>
+        {sub ? <span className="mt-0.5 text-[10px] text-white/70">{sub}</span> : null}
+      </div>
     </div>
   );
 }
@@ -149,7 +195,7 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
 
   if (!connected && displayPositions.length === 0 && !demoOn) return null;
 
-  const loading = isLoadingAccount && unifiedAccountUsd <= 0;
+  const loading = !demoOn && isLoadingAccount && unifiedAccountUsd <= 0;
   const unrealTone =
     stats.totalUnrealized > 0 ? "profit" : stats.totalUnrealized < 0 ? "loss" : "neutral";
 
@@ -160,24 +206,21 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
       role="status"
       aria-live="polite"
     >
-      <PnlCard
-        label="Unrealized P&L"
-        value={
-          loading
-            ? "…"
-            : stats.openCount > 0
-              ? `${formatSignedUsd(stats.totalUnrealized)} (${formatSignedPct(stats.roePct)})`
-              : formatSignedUsd(stats.totalUnrealized)
-        }
-        sub={
-          loading
-            ? undefined
-            : stats.openCount > 0
-              ? `${stats.openCount} open position${stats.openCount === 1 ? "" : "s"}`
-              : "No open positions"
-        }
-        tone={loading ? "neutral" : unrealTone}
-      />
+      {loading || stats.openCount === 0 ? (
+        <PnlCard
+          label="Unrealized P&L"
+          value={loading ? "…" : formatSignedUsd(stats.totalUnrealized)}
+          sub={loading ? undefined : "No open positions"}
+          tone="neutral"
+        />
+      ) : (
+        <ScaleTradeCard
+          testId="pnl-card-unrealized"
+          tone={unrealTone === "loss" ? "loss" : "profit"}
+          amount={`${formatSignedUsd(stats.totalUnrealized)} (${formatSignedPct(stats.roePct)})`}
+          sub={`${stats.openCount} open position${stats.openCount === 1 ? "" : "s"}`}
+        />
+      )}
 
       <AllPositionsPnlCard positions={displayPositions} loading={loading} />
 

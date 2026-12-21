@@ -70,6 +70,92 @@ describe("demo trading", () => {
     expect(moved.account.positions[0]?.tp).toBe(52_000);
   });
 
+  it("nets a second same-side fill into one BTC position", () => {
+    const first = openDemoPosition(emptyDemoAccount(), {
+      coin: "BTC",
+      side: "long",
+      size: 0.01,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const second = openDemoPosition(first.account, {
+      coin: "BTC",
+      side: "long",
+      size: 0.01,
+      price: 52_000,
+      leverage: 10,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.action).toBe("added");
+    expect(second.account.positions).toHaveLength(1);
+    expect(second.account.positions[0]?.size).toBeCloseTo(0.02);
+    expect(second.account.positions[0]?.entry).toBeCloseTo(51_000);
+  });
+
+  it("lets ETH stay open while BTC is already open", () => {
+    const btc = openDemoPosition(emptyDemoAccount(), {
+      coin: "BTC",
+      side: "long",
+      size: 0.01,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(btc.ok).toBe(true);
+    if (!btc.ok) return;
+    const eth = openDemoPosition(btc.account, {
+      coin: "ETH",
+      side: "short",
+      size: 0.2,
+      price: 2_000,
+      leverage: 5,
+    });
+    expect(eth.ok).toBe(true);
+    if (!eth.ok) return;
+    expect(eth.account.positions).toHaveLength(2);
+  });
+
+  it("reduces then flips when selling through a long", () => {
+    const opened = openDemoPosition(emptyDemoAccount(), {
+      coin: "BTC",
+      side: "long",
+      size: 0.02,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const reduce = openDemoPosition(opened.account, {
+      coin: "BTC",
+      side: "short",
+      size: 0.01,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(reduce.ok).toBe(true);
+    if (!reduce.ok) return;
+    expect(reduce.action).toBe("reduced");
+    expect(reduce.account.positions).toHaveLength(1);
+    expect(reduce.account.positions[0]?.side).toBe("long");
+    expect(reduce.account.positions[0]?.size).toBeCloseTo(0.01);
+
+    const flip = openDemoPosition(reduce.account, {
+      coin: "BTC",
+      side: "short",
+      size: 0.03,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(flip.ok).toBe(true);
+    if (!flip.ok) return;
+    expect(flip.action).toBe("flipped");
+    expect(flip.account.positions).toHaveLength(1);
+    expect(flip.account.positions[0]?.side).toBe("short");
+    expect(flip.account.positions[0]?.size).toBeCloseTo(0.02);
+  });
+
   it("closes a long when mark trades through the stop", () => {
     const opened = openDemoPosition(emptyDemoAccount(), {
       coin: "BTC",
