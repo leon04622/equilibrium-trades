@@ -21,6 +21,12 @@ import {
   parseVideosApiList,
   tutorialToPlayUrl,
 } from "@/lib/video-vault";
+import {
+  PLATFORM_WALKTHROUGHS,
+  PLATFORM_WALKTHROUGH_HEADING,
+  isPlatformWalkthroughUrl,
+  walkthroughPublicUrl,
+} from "@/lib/platform-walkthroughs";
 import type { AcademySection, TutorialVideo } from "@shared/schema";
 import ReactPlayer from "react-player";
 import { StatePanel } from "@/components/state-panel";
@@ -68,16 +74,29 @@ function vaultHeadingForVideo(v: TutorialVideo): string {
 }
 
 function sortVaultHeadings(headings: string[]): string[] {
+  const unique = [...new Set(headings)];
+  const builtIn = unique.filter((h) => h === PLATFORM_WALKTHROUGH_HEADING);
   const presetRank = (h: string) => {
     const i = PRESET_VAULT_LABELS.findIndex((p) => p.toLowerCase() === h.toLowerCase());
     return i >= 0 ? i : -1;
   };
-  const unique = [...new Set(headings)];
   const presets = unique.filter((h) => presetRank(h) >= 0).sort((a, b) => presetRank(a) - presetRank(b));
   const rest = unique
-    .filter((h) => presetRank(h) < 0)
+    .filter((h) => h !== PLATFORM_WALKTHROUGH_HEADING && presetRank(h) < 0)
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-  return [...presets, ...rest];
+  return [...builtIn, ...presets, ...rest];
+}
+
+function builtInWalkthroughItems(): VaultItem[] {
+  return PLATFORM_WALKTHROUGHS.map((w) => ({
+    id: `walkthrough-${w.id}`,
+    title: w.title,
+    description: w.description,
+    thumbnailUrl: "",
+    videoUrl: walkthroughPublicUrl(w.file),
+    academySection: "live_sessions",
+    vaultHeading: PLATFORM_WALKTHROUGH_HEADING,
+  }));
 }
 
 /** Same-origin uploaded vault files: path has no file extension, so react-player's file player is skipped; native video is more reliable. */
@@ -156,13 +175,13 @@ function PlayerFrame({ url, title }: { url: string; title: string }) {
               </a>
             </Button>
           </div>
-        ) : isUploadedVaultFileUrl(playUrl) ? (
+        ) : isUploadedVaultFileUrl(playUrl) || isPlatformWalkthroughUrl(playUrl) ? (
           <video
             key={playUrl}
             className="absolute inset-0 h-full w-full bg-black object-contain"
             src={playUrl}
             controls
-            muted
+            muted={isUploadedVaultFileUrl(playUrl)}
             playsInline
             preload="auto"
             title={title}
@@ -280,7 +299,10 @@ export default function VideoVault() {
     void refetchVideos();
   }, [refetchVideos]);
 
-  const items = useMemo(() => mapApiToVaultItems(apiVideos), [apiVideos]);
+  const items = useMemo(
+    () => [...builtInWalkthroughItems(), ...mapApiToVaultItems(apiVideos)],
+    [apiVideos],
+  );
 
   const vaultGroups = useMemo(() => {
     const map = new Map<string, VaultItem[]>();
@@ -293,8 +315,10 @@ export default function VideoVault() {
     return order.map((title) => ({
       title,
       description:
-        VAULT_SECTION_META.find((s) => s.label === title)?.description ??
-        "Lessons published under this category in Admin Command Center.",
+        title === PLATFORM_WALKTHROUGH_HEADING
+          ? "Spoken tours of every main page, shipped with the app build. Sound on."
+          : VAULT_SECTION_META.find((s) => s.label === title)?.description ??
+            "Lessons published under this category in Admin Command Center.",
       items: map.get(title)!,
     }));
   }, [items]);
@@ -302,20 +326,6 @@ export default function VideoVault() {
   const accessChecking = isConnected && (subLoading || isPro === null);
   /** Pro (including master bypass) → no upgrade CTA; non‑Pro / logged‑out see inline upgrade in the player area. */
   const showUpgradeBanner = isConnected && isPro === false;
-
-  if (listLoading) {
-    return (
-      <div className="max-w-6xl mx-auto min-h-[60vh] bg-background p-4 md:p-6">
-        <StatePanel
-          loading
-          icon={<Loader2 className="h-6 w-6" />}
-          title="Loading Educational Vault"
-          description="Pulling down the latest premium lessons and playback data from the live vault."
-          className="min-h-[60vh]"
-        />
-      </div>
-    );
-  }
 
   return (
     <div className="p-4 md:p-6 space-y-8 max-w-6xl mx-auto min-h-[60vh] bg-background">
@@ -342,8 +352,8 @@ export default function VideoVault() {
                   A premium lesson library designed around the exact workflows your members are paying for.
                 </h1>
                 <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-                  Vault content is grouped by practical use inside the product, so members can move from education to
-                  execution without losing context.
+                  Start with the spoken platform walkthroughs (included in the app build). Pro lessons from the academy
+                  sit in the groups below and play for subscribed wallets.
                 </p>
               </div>
             </div>
@@ -353,7 +363,9 @@ export default function VideoVault() {
                   <Film className="h-5 w-5" />
                 </div>
                 <p className="text-sm font-semibold">{items.length}</p>
-                <p className="mt-1 text-xs text-muted-foreground">Published lessons currently live in the vault.</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Walkthroughs plus published academy lessons currently in the vault.
+                </p>
               </div>
               <div className="rounded-2xl border bg-background/80 p-4">
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary/12 text-primary">
@@ -400,7 +412,7 @@ export default function VideoVault() {
                       ? "Retry sync — tier is loaded from the server, not the browser session."
                       : accessChecking
                         ? "Confirming your plan from Mongo-backed /api/user/sync."
-                        : "Lessons play in the player below for everyone; this banner is informational for non‑Pro accounts."}
+                        : "Platform walkthroughs play for everyone. Academy lessons in other groups need Pro to play."}
                   </p>
                 </div>
               </div>
@@ -425,15 +437,16 @@ export default function VideoVault() {
           {listError ? (
             <StatePanel
               icon={<SearchX className="h-6 w-6" />}
-              title="The vault couldn't be loaded"
+              title="Academy lessons could not be loaded"
               description={
-                listErrorObj instanceof Error ? listErrorObj.message : "Could not load the video library."
+                listErrorObj instanceof Error ? listErrorObj.message : "Could not load the published video library."
               }
               actionLabel="Try again"
               onAction={() => void refetchVideos()}
-              contentClassName="min-h-[260px]"
+              contentClassName="min-h-[160px]"
             />
-          ) : items.length === 0 ? (
+          ) : null}
+          {vaultGroups.length === 0 ? (
             <StatePanel
               icon={<Film className="h-6 w-6" />}
               title="The vault is ready for its first lesson"
@@ -456,12 +469,16 @@ export default function VideoVault() {
                       data-testid={`vault-card-${item.id}`}
                     >
                       <div className="aspect-video relative bg-muted overflow-hidden">
+                        {item.thumbnailUrl ? (
                         <img
                           src={item.thumbnailUrl}
                           alt=""
                           className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
                           loading="lazy"
                         />
+                        ) : (
+                          <div className="absolute inset-0 bg-gradient-to-br from-primary/25 via-muted to-background" />
+                        )}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
                         <div className="absolute left-3 top-3">
                           <Badge variant="secondary" className="bg-black/45 text-white backdrop-blur">
@@ -530,11 +547,16 @@ export default function VideoVault() {
                 </Button>
               </div>
               {active.videoUrl.trim() ? (
-                isPro === true ? (
+                isPlatformWalkthroughUrl(active.videoUrl) || isPro === true ? (
                   <PlayerFrame key={active.id} url={active.videoUrl} title={active.title} />
                 ) : isPro === false ? (
                   <VaultUpgradeInline />
-                ) : null
+                ) : (
+                  <div className="flex min-h-[200px] items-center justify-center text-sm text-muted-foreground">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Checking playback access…
+                  </div>
+                )
               ) : (
                 <p className="text-sm text-muted-foreground text-center py-8 rounded-lg border border-dashed">
                   No playable URL for this lesson. Re-save the video in Command Center with a YouTube link, Vimeo, or
