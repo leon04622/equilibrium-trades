@@ -38,6 +38,7 @@ import { saveTradeToJournal } from "@/lib/TradeExecution";
 import { calcTpslPnlUsd, describeTpslPnlUsd } from "@/lib/tpsl-pnl";
 import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
 import { sizeFromTradablePercent } from "@/lib/order-size";
+import { SizePercentBar } from "@/components/size-percent-bar";
 import type { TradeJournalPatternStatus } from "@shared/schema";
 
 export type OrderSubmitPayload = {
@@ -98,6 +99,8 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const [previewSide, setPreviewSide] = useState<"long" | "short">("long");
   const [demoOn, setDemoOn] = useState(() => isDemoMode());
   const [demoAccount, setDemoAccount] = useState<DemoAccount>(() => loadDemoAccount());
+  const [szDecimals, setSzDecimals] = useState(5);
+  const [sizePct, setSizePct] = useState(0);
   const isSpot = isSpotCoin(coin);
 
   const {
@@ -152,6 +155,10 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   }, [demoOn, currentPrice, coin]);
 
   useEffect(() => {
+    getCoinSzDecimals(coin).then(setSzDecimals);
+  }, [coin]);
+
+  useEffect(() => {
     if (isSpot) { setMaxLev(1); setLeverage_(1); return; }
     getCoinMaxLeverage(coin).then(max => {
       setMaxLev(max);
@@ -202,35 +209,45 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     });
   };
 
-  const setPercent = (pct: number) => {
-    void (async () => {
-      if (!(currentPrice > 0) && !(getExecPrice() > 0)) {
-        toast({
-          title: "Price not ready",
-          description: "Wait for the live mark, then tap 100% again.",
-          variant: "destructive",
-        });
-        return;
-      }
-      const buying = await resolveTradableUsd();
-      if (buying < 0.5) {
-        toastNoBuyingPower();
-        setSize("");
-        return;
-      }
-      const rounded = await sizeFromPercent(pct, buying);
-      const d = await getCoinSzDecimals(coin);
-      if (rounded <= 0) {
-        toast({
-          title: "Size too small",
-          description: `Even ${pct}% of $${buying.toFixed(2)} rounds to 0 ${coin}. Raise leverage or deposit more.`,
-          variant: "destructive",
-        });
-        setSize("");
-        return;
-      }
-      setSize(rounded.toFixed(d));
-    })();
+  const applySizePct = (pct: number) => {
+    const p = Math.min(100, Math.max(0, pct));
+    setSizePct(p);
+    if (p <= 0) {
+      setSize("");
+      return;
+    }
+    if (!(currentPrice > 0) && !(getExecPrice() > 0)) {
+      toast({
+        title: "Price not ready",
+        description: "Wait for the live mark, then drag size again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (tradableUsd < 0.5) {
+      toastNoBuyingPower();
+      setSize("");
+      return;
+    }
+    const px = currentPrice > 0 ? currentPrice : getExecPrice();
+    const rounded = sizeFromTradablePercent({
+      tradableUsd,
+      price: px,
+      pct: p,
+      leverage: isSpot ? 1 : leverage,
+      szDecimals,
+    });
+    if (rounded <= 0) {
+      toast({
+        title: "Size too small",
+        description: `Even ${p}% of $${tradableUsd.toFixed(2)} rounds to 0 ${coin}. Raise leverage or deposit more.`,
+        variant: "destructive",
+      });
+      setSize("");
+      return;
+    }
+    setSize(rounded.toFixed(szDecimals));
+    setPending((cur) => (cur ? { ...cur, qty: rounded } : cur));
   };
 
   const parseOptionalPx = (raw: string): number | undefined => {
@@ -386,6 +403,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
           }
         }
         setSize("");
+        setSizePct(0);
         setLimitPrice("");
         setTakeProfit("");
         setStopLoss("");
@@ -495,6 +513,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       }
 
       setSize("");
+      setSizePct(0);
       setLimitPrice("");
       setTakeProfit("");
       setStopLoss("");
@@ -627,22 +646,28 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
           min="0"
           placeholder="0.0000"
           value={size}
-          onChange={e => setSize(e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setSize(raw);
+            const qty = parseFloat(raw);
+            const px = currentPrice > 0 ? currentPrice : getExecPrice();
+            const maxQty = sizeFromTradablePercent({
+              tradableUsd,
+              price: px,
+              pct: 100,
+              leverage: isSpot ? 1 : leverage,
+              szDecimals,
+            });
+            if (!(maxQty > 0) || !(qty > 0)) {
+              setSizePct(0);
+              return;
+            }
+            setSizePct(Math.min(100, Math.round((qty / maxQty) * 100)));
+          }}
           className="h-8 font-mono text-right"
           data-testid="input-order-size"
         />
-        <div className="grid grid-cols-4 gap-1">
-          {[25, 50, 75, 100].map(pct => (
-            <button
-              key={pct}
-              onClick={() => setPercent(pct)}
-              className="h-6 rounded-md border border-border bg-card text-[10px] font-mono transition-colors hover:bg-muted"
-              data-testid={`size-pct-${pct}`}
-            >
-              {pct}%
-            </button>
-          ))}
-        </div>
+        <SizePercentBar value={sizePct} onChange={applySizePct} />
       </div>
 
       {/* Limit price */}
@@ -851,6 +876,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
               <Row label="Coin" value={coin} />
               <Row label="Type" value={orderType === "market" ? "Market" : "Limit"} />
               <Row label="Size" value={`${pending.qty} ${coin}`} />
+              <SizePercentBar value={sizePct} onChange={applySizePct} />
               <Row label="Price" value={orderType === "market" ? `Mark $${fmt(getExecPrice())}` : `$${fmt(getExecPrice())}`} />
               {!isSpot && <Row label="Leverage" value={`${leverage}x`} />}
               {!isSpot && (
