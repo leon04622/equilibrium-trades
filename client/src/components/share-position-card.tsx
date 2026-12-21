@@ -23,6 +23,9 @@ function fmtPnlUsd(pnl: number): string {
   return `${sign}$${abs.toFixed(2)}`;
 }
 
+const SCALE_WIN = "/branding/pnl-scale-winning.jpg";
+const SCALE_LOSS = "/branding/pnl-scale-losing.jpg";
+
 /** Branded position card preview (HL-style layout, Equilibrium branding, no referral). */
 export function SharePositionCard({ data, className }: Props) {
   const profit = data.unrealizedPnl >= 0;
@@ -40,33 +43,18 @@ export function SharePositionCard({ data, className }: Props) {
         className="absolute inset-0 bg-[#0a0e14]"
         aria-hidden
       />
-      {/* Topographic-style rings */}
+      <img
+        src={profit ? SCALE_WIN : SCALE_LOSS}
+        alt=""
+        className="pointer-events-none absolute inset-y-0 right-0 h-full w-[58%] object-cover object-center"
+        data-testid="share-position-scale-art"
+      />
       <div
-        className="pointer-events-none absolute -right-[20%] top-1/2 h-[140%] w-[80%] -translate-y-1/2 opacity-30"
+        className="pointer-events-none absolute inset-y-0 right-0 w-[58%] bg-gradient-to-r from-[#0a0e14] via-[#0a0e14]/40 to-transparent"
         aria-hidden
-      >
-        {[1, 2, 3, 4, 5].map((i) => (
-          <div
-            key={i}
-            className={cn(
-              "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border",
-              profit ? "border-bullish/25" : "border-bearish/25",
-            )}
-            style={{
-              width: `${40 + i * 14}%`,
-              height: `${40 + i * 14}%`,
-            }}
-          />
-        ))}
-        <div
-          className={cn(
-            "absolute left-1/2 top-[18%] h-0 w-0 -translate-x-1/2 border-l-[28px] border-r-[28px] border-b-[48px] border-l-transparent border-r-transparent opacity-40",
-            profit ? "border-b-bullish" : "border-b-bearish",
-          )}
-        />
-      </div>
+      />
 
-      <div className="relative z-10 flex h-full flex-col p-5 sm:p-6">
+      <div className="relative z-10 flex h-full max-w-[62%] flex-col p-5 sm:p-6">
         <div className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/20 ring-1 ring-primary/30">
             <TrendingUp className="h-4 w-4 text-primary" />

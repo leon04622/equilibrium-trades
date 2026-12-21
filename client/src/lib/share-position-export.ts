@@ -9,36 +9,56 @@ function fmtPrice(p: number): string {
   return p.toFixed(4);
 }
 
+const SCALE_WIN = "/branding/pnl-scale-winning.jpg";
+const SCALE_LOSS = "/branding/pnl-scale-losing.jpg";
+
+function loadShareArt(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function drawCover(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  const scale = Math.max(w / img.width, h / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  const dx = x + (w - dw) / 2;
+  const dy = y + (h - dh) / 2;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
 /** Rasterize branded share card to PNG (no html2canvas). */
-export function renderSharePositionPng(data: SharePositionSnapshot): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      reject(new Error("Canvas not supported"));
-      return;
-    }
+export async function renderSharePositionPng(data: SharePositionSnapshot): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Canvas not supported");
+  }
 
-    const profit = data.roePct >= 0;
-    const accent = profit ? "#22c55e" : "#ef4444";
-    const accentDim = profit ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)";
-    const primary = "#3b82f6";
+  const profit = data.unrealizedPnl >= 0;
+  const accent = profit ? "#22c55e" : "#ef4444";
+  const accentDim = profit ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)";
+  const primary = "#3b82f6";
 
-    ctx.fillStyle = "#0a0e14";
-    ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#0a0e14";
+  ctx.fillRect(0, 0, W, H);
 
-    // Decorative rings (right)
-    const cx = W * 0.82;
-    const cy = H * 0.48;
-    for (let i = 5; i >= 1; i--) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, 40 + i * 42, 0, Math.PI * 2);
-      ctx.strokeStyle = profit ? `rgba(34,197,94,${0.08 + i * 0.04})` : `rgba(239,68,68,${0.08 + i * 0.04})`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
+  const art = await loadShareArt(profit ? SCALE_WIN : SCALE_LOSS);
+  const artX = W * 0.42;
+  const artW = W - artX;
+  if (art) {
+    drawCover(ctx, art, artX, 0, artW, H);
+    const fade = ctx.createLinearGradient(artX, 0, artX + artW * 0.45, 0);
+    fade.addColorStop(0, "#0a0e14");
+    fade.addColorStop(1, "rgba(10,14,20,0)");
+    ctx.fillStyle = fade;
+    ctx.fillRect(artX, 0, artW, H);
+  }
 
     // Brand row
     ctx.fillStyle = "rgba(59,130,246,0.2)";
@@ -95,15 +115,17 @@ export function renderSharePositionPng(data: SharePositionSnapshot): Promise<Blo
     ctx.fillText(fmtPrice(data.entryPrice), 48, H - 60);
     ctx.fillText(fmtPrice(data.markPrice), 280, H - 60);
 
+  const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
+      (out) => {
+        if (out) resolve(out);
         else reject(new Error("Failed to create image"));
       },
       "image/png",
       1,
     );
   });
+  return blob;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
