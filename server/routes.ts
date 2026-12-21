@@ -415,14 +415,17 @@ async function hasPaidFeatureAccess(walletAddressRaw: string | null | undefined)
 }
 
 async function requirePaidFeatureAccess(req: Request, res: Response): Promise<boolean> {
-  const wallet = resolveWalletAddressFromRequest(req)?.trim().toLowerCase();
-  if (!wallet) {
-    res.status(401).json({ error: "x-wallet-address or Authorization: Bearer <0x…> required" });
-    return false;
-  }
-  if (!(await hasPaidFeatureAccess(wallet))) {
-    res.status(403).json({ error: "Pro subscription required" });
-    return false;
+  // Public browse: scanners and the vault catalog load without a wallet (writes stay gated elsewhere).
+  if (process.env.PUBLIC_BROWSE === "false") {
+    const wallet = resolveWalletAddressFromRequest(req)?.trim().toLowerCase();
+    if (!wallet) {
+      res.status(401).json({ error: "x-wallet-address or Authorization: Bearer <0x…> required" });
+      return false;
+    }
+    if (!(await hasPaidFeatureAccess(wallet))) {
+      res.status(403).json({ error: "Pro subscription required" });
+      return false;
+    }
   }
   return true;
 }

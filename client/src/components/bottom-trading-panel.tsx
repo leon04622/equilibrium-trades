@@ -15,9 +15,14 @@ import {
 import type { SharePositionSnapshot } from "@/lib/share-position-types";
 import type { Position } from "@/lib/trading-context";
 import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
+import { useDemoAccountState } from "@/lib/use-demo-chart-overlay";
+import { flattenDemoTrade, setDemoTpsl } from "@/lib/demo-trading-store";
+import { sameMarketCoin } from "@/lib/utils";
 
 interface BottomTradingPanelProps {
   coin?: string;
+  /** Live mark for the selected pair so demo rows tick without a wallet. */
+  currentPrice?: number;
   onCoinChange?: (coin: string) => void;
 }
 
@@ -33,14 +38,24 @@ interface TPSLDialogState {
   markPrice: number;
   currentTP?: number;
   currentSL?: number;
+  isDemo?: boolean;
+  positionId?: string;
 }
 
-export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelProps) {
+export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: BottomTradingPanelProps) {
   const [activeTab, setActiveTab] = useState<TabType>("positions");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const didAutoExpandPositions = useRef(false);
   const { positions, openOrders, cancelHLOrder, placeTPSL, connected, currentPrices, closePosition, isClosingPosition } = useTrading();
+  const demoMarks = {
+    ...currentPrices,
+    ...(coin && currentPrice > 0 ? { [coin]: currentPrice } : {}),
+  };
+  const { demoOn, acct: demoAcct, demoPositions, demoOrders } = useDemoAccountState(demoMarks);
+  const allPositions = [...demoPositions, ...positions.filter((p) => !p.isDemo)];
+  const allOrders = [...demoOrders, ...openOrders];
+  const panelLive = connected || demoOn || demoPositions.length > 0;
   const { toast } = useToast();
   const [tpslDialog, setTpslDialog] = useState<TPSLDialogState>({
     open: false,
@@ -67,20 +82,31 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
   }, []);
 
   useEffect(() => {
-    if (positions.length > 0 && !didAutoExpandPositions.current) {
+    if (allPositions.length > 0 && !didAutoExpandPositions.current) {
       didAutoExpandPositions.current = true;
       setMobileExpanded(true);
     }
-  }, [positions.length]);
+  }, [allPositions.length]);
 
   const filteredPositions = (filterMode === "current" && coin)
-    ? positions.filter(p => p.coin === coin)
-    : positions;
+    ? allPositions.filter(p => p.coin === coin)
+    : allPositions;
   const filteredOrders = (filterMode === "current" && coin)
-    ? openOrders.filter(o => o.coin === coin)
-    : openOrders;
+    ? allOrders.filter(o => o.coin === coin)
+    : allOrders;
 
   const handleCancelOrder = async (order: HLOpenOrder) => {
+    const demoPos = demoPositions.find((p) => sameMarketCoin(p.coin, order.coin));
+    if (demoPos && demoOrders.some((o) => o.oid === order.oid)) {
+      const patch = order.hlTpsl === "tp" || order.orderType === "take_profit" ? { tp: null } : { sl: null };
+      const saved = setDemoTpsl(demoPos.id, patch);
+      toast(
+        saved.ok
+          ? { title: "Demo TP/SL cleared", description: `${order.coin} paper trigger removed` }
+          : { title: "Cancel Failed", description: saved.error, variant: "destructive" },
+      );
+      return;
+    }
     const result = await cancelHLOrder(order.coin, order.oid);
     if (result.success) {
       toast({ title: "Order Cancelled", description: `${order.coin} order cancelled` });
@@ -102,9 +128,23 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
     setShareOpen(true);
   };
 
-  const handleClosePosition = async (pos: any) => {
+  const handleClosePosition = async (pos: Position) => {
     if (suppressPositionCloseRef.current) return;
     setClosingPositionId(pos.id);
+    if (pos.isDemo) {
+      const mark = demoMarks[pos.coin] || pos.markPrice || pos.entryPrice;
+      const result = flattenDemoTrade(pos.id, mark);
+      setClosingPositionId(null);
+      if (result.ok) {
+        toast({
+          title: "Demo position closed",
+          description: `${pos.coin} ${pos.side} closed at market · paper only`,
+        });
+      } else {
+        toast({ title: "Close Failed", description: result.error, variant: "destructive" });
+      }
+      return;
+    }
     const result = await closePosition(pos.id);
     setClosingPositionId(null);
     if (result.success) {
@@ -122,8 +162,8 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
   };
 
   const openTPSLDialog = (pos: Position) => {
-    const markPrice = currentPrices[pos.coin] || pos.markPrice || pos.entryPrice;
-    const { tpOrder, slOrder, tpPrice, slPrice } = selectTpSlOrders(pos.coin, pos, openOrders);
+    const markPrice = demoMarks[pos.coin] || pos.markPrice || pos.entryPrice;
+    const { tpPrice, slPrice } = selectTpSlOrders(pos.coin, pos, pos.isDemo ? demoOrders : openOrders);
 
     setTpslDialog({
       open: true,
@@ -134,6 +174,8 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
       markPrice,
       currentTP: tpPrice ?? undefined,
       currentSL: slPrice ?? undefined,
+      isDemo: Boolean(pos.isDemo),
+      positionId: pos.id,
     });
     setTpPrice(tpPrice != null ? String(tpPrice) : "");
     setSlPrice(slPrice != null ? String(slPrice) : "");
@@ -187,6 +229,23 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
       }
     }
     
+    if (tpslDialog.isDemo && tpslDialog.positionId) {
+      const saved = setDemoTpsl(tpslDialog.positionId, {
+        tp: tp != null && Number.isFinite(tp) ? tp : null,
+        sl: sl != null && Number.isFinite(sl) ? sl : null,
+      });
+      if (saved.ok) {
+        toast({
+          title: "Demo TP/SL set",
+          description: `${tp ? `TP: ${tpPrice}` : ""}${tp && sl ? ", " : ""}${sl ? `SL: ${slPrice}` : ""} · paper only`,
+        });
+        closeTpslDialog();
+      } else {
+        toast({ title: "Failed to Place TP/SL", description: saved.error, variant: "destructive" });
+      }
+      return;
+    }
+
     const result = await placeTPSL(
       tpslDialog.coin,
       tpslDialog.size,
@@ -212,7 +271,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
   };
 
   const getTPSLDisplay = (pos: Position) => {
-    const { tpPrice, slPrice } = selectTpSlOrders(pos.coin, pos, openOrders);
+    const { tpPrice, slPrice } = selectTpSlOrders(pos.coin, pos, pos.isDemo ? demoOrders : openOrders);
     return {
       tp: tpPrice != null && tpPrice > 0 ? formatPrice(tpPrice) : "--",
       sl: slPrice != null && slPrice > 0 ? formatPrice(slPrice) : "--",
@@ -236,7 +295,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
     if (order.orderType === "stop_loss") return "Stop Loss";
     if (order.orderType === "take_profit") return "Take Profit";
     if (order.triggerPx) {
-      const position = positions.find(p => p.coin === order.coin);
+      const position = allPositions.find(p => p.coin === order.coin);
       if (position) {
         const triggerPrice = parseFloat(order.triggerPx);
         if (position.side === "long") {
@@ -251,7 +310,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
   };
 
   const tpslCount = filteredPositions.filter(pos => {
-    const posOrders = openOrders.filter(o => o.coin === pos.coin && o.triggerPx);
+    const posOrders = allOrders.filter(o => o.coin === pos.coin && o.triggerPx);
     return posOrders.length > 0;
   }).length;
 
@@ -259,11 +318,11 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
     { id: "positions" as TabType, label: "Positions", count: filteredPositions.length },
     { id: "orders" as TabType, label: "Open Orders", count: filteredOrders.length },
     { id: "tpsl" as TabType, label: "TP/SL", count: tpslCount },
-    { id: "trades" as TabType, label: "Trade History", count: 0 },
+    { id: "trades" as TabType, label: "Trade History", count: demoAcct.closed.length },
     { id: "history" as TabType, label: "Order History", count: 0 },
   ];
 
-  if (!connected) {
+  if (!panelLive) {
     return (
       <div className="border-t bg-card/50">
         <div className="flex items-center gap-1 px-2 border-b overflow-x-auto">
@@ -278,7 +337,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
           ))}
         </div>
         <div className="h-16 md:h-24 flex items-center justify-center text-[10px] md:text-xs text-muted-foreground">
-          Connect wallet to view positions and orders
+          Connect a wallet or turn Demo on to view positions
         </div>
       </div>
     );
@@ -382,7 +441,7 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
           {activeTab === "positions" && (
             <PositionsTable 
               positions={filteredPositions} 
-              currentPrices={currentPrices}
+              currentPrices={demoMarks}
               formatPrice={formatPrice} 
               formatSize={formatSize}
               getTPSLDisplay={getTPSLDisplay}
@@ -406,8 +465,8 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
           {activeTab === "tpsl" && (
             <TPSLTable
               positions={filteredPositions}
-              openOrders={openOrders}
-              currentPrices={currentPrices}
+              openOrders={allOrders}
+              currentPrices={demoMarks}
               formatPrice={formatPrice}
               getTPSLDisplay={getTPSLDisplay}
               onEdit={openTPSLDialog}
@@ -415,9 +474,38 @@ export function BottomTradingPanel({ coin, onCoinChange }: BottomTradingPanelPro
             />
           )}
           {activeTab === "trades" && (
-            <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
-              No trade history
-            </div>
+            demoAcct.closed.length > 0 ? (
+              <table className="w-full text-xs" data-testid="demo-trade-history">
+                <thead className="sticky top-0 bg-card/90 backdrop-blur">
+                  <tr className="text-muted-foreground border-b">
+                    <th className="text-left px-3 py-1.5 font-medium">Coin</th>
+                    <th className="text-left px-3 py-1.5 font-medium">Side</th>
+                    <th className="text-right px-3 py-1.5 font-medium">Entry</th>
+                    <th className="text-right px-3 py-1.5 font-medium">Exit</th>
+                    <th className="text-right px-3 py-1.5 font-medium">PnL</th>
+                    <th className="text-left px-3 py-1.5 font-medium">Type</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {demoAcct.closed.map((t) => (
+                    <tr key={t.id + t.closedAt} className="border-b border-border/50">
+                      <td className="px-3 py-1.5 font-medium">{t.coin}</td>
+                      <td className={cn("px-3 py-1.5 capitalize", t.side === "long" ? "text-bullish" : "text-bearish")}>{t.side}</td>
+                      <td className="px-3 py-1.5 text-right font-mono">{formatPrice(t.entry)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono">{formatPrice(t.exit)}</td>
+                      <td className={cn("px-3 py-1.5 text-right font-mono", t.pnl >= 0 ? "text-bullish" : "text-bearish")}>
+                        {t.pnl >= 0 ? "+" : ""}{formatPrice(t.pnl)}
+                      </td>
+                      <td className="px-3 py-1.5"><Badge variant="secondary" className="h-4 px-1 text-[10px]">Demo</Badge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
+                {demoOn ? "No demo fills closed yet" : "No trade history"}
+              </div>
+            )
           )}
           {activeTab === "history" && (
             <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
@@ -680,7 +768,7 @@ function PositionsTable({
           const { tp, sl } = getTPSLDisplay(pos);
           
           return (
-            <tr key={i} className="border-b border-border/50 hover:bg-muted/30" data-testid={`position-row-${pos.coin}`}>
+            <tr key={pos.id} className="border-b border-border/50 hover:bg-muted/30" data-testid={`position-row-${pos.isDemo ? "demo-" : ""}${pos.coin}`}>
               <td className="px-3 py-1.5">
                 <button
                   className={cn("flex items-center gap-1 text-left", onCoinChange && "hover:text-primary cursor-pointer")}
@@ -690,6 +778,11 @@ function PositionsTable({
                   title={onCoinChange ? `Switch chart to ${pos.coin}` : undefined}
                 >
                   <span className="font-medium">{pos.coin}</span>
+                  {pos.isDemo && (
+                    <Badge variant="secondary" className="h-4 px-1 text-[9px] uppercase tracking-wide bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30">
+                      Demo
+                    </Badge>
+                  )}
                   <span
                     className={cn(
                       "text-[10px] font-semibold uppercase",

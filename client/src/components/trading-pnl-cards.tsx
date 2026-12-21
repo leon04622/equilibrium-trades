@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useTrading, type Position } from "@/lib/trading-context";
+import { useDemoAccountState } from "@/lib/use-demo-chart-overlay";
 import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
 import { cn } from "@/lib/utils";
 
@@ -126,7 +127,10 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
     marginUsed,
     spotUsdcAvailable,
     isLoadingAccount,
+    currentPrices,
   } = useTrading();
+  const { demoOn, demoPositions, acct } = useDemoAccountState(currentPrices);
+  const displayPositions = demoOn || demoPositions.length > 0 ? [...demoPositions, ...positions] : positions;
   const tradableUsd = tradableCollateralUsd({
     balance,
     withdrawable,
@@ -136,14 +140,14 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
   });
 
   const stats = useMemo(() => {
-    const open = positions.filter((p) => p.size > 0);
+    const open = displayPositions.filter((p) => p.size > 0);
     const totalUnrealized = open.reduce((s, p) => s + (p.unrealizedPnl || 0), 0);
     const totalMargin = open.reduce((s, p) => s + (p.margin || 0), 0);
     const roePct = totalMargin > 0 ? (totalUnrealized / totalMargin) * 100 : 0;
     return { totalUnrealized, roePct, openCount: open.length };
-  }, [positions]);
+  }, [displayPositions]);
 
-  if (!connected) return null;
+  if (!connected && displayPositions.length === 0 && !demoOn) return null;
 
   const loading = isLoadingAccount && unifiedAccountUsd <= 0;
   const unrealTone =
@@ -175,12 +179,12 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
         tone={loading ? "neutral" : unrealTone}
       />
 
-      <AllPositionsPnlCard positions={positions} loading={loading} />
+      <AllPositionsPnlCard positions={displayPositions} loading={loading} />
 
       <PnlCard
         label="Account equity"
-        value={loading ? "…" : formatUsd(unifiedAccountUsd)}
-        sub="Perps + spot on Hyperliquid"
+        value={loading ? "…" : formatUsd(demoOn ? acct.cash : unifiedAccountUsd)}
+        sub={demoOn ? "Demo cash (paper)" : "Perps + spot on Hyperliquid"}
         tone="neutral"
       />
 

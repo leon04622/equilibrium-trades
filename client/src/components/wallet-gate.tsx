@@ -33,16 +33,13 @@ function isPublicTradingPath(pathname: string): boolean {
 }
 
 /**
- * Browse without a wallet when:
- * - `VITE_WALLET_GATE_DISABLED=true` (or `1`) — use for Replit/production preview; unset for go-live.
- * - Local `npm run dev` — gate is off by default so you can use Trading + Live Chat as a guest.
- * Set `VITE_WALLET_GATE_DISABLED=false` in dev if you need to test the gate.
+ * Browse the whole product without a wallet (Pro pages included). Live orders still need a signer.
+ * Set `VITE_WALLET_GATE_DISABLED=false` only to test the splash again.
  */
 function isWalletGateDisabled(): boolean {
   const v = import.meta.env.VITE_WALLET_GATE_DISABLED;
   if (v === "false" || v === "0") return false;
-  if (v === "true" || v === "1") return true;
-  return import.meta.env.DEV;
+  return true;
 }
 
 export function WalletGate({ children }: { children: React.ReactNode }) {

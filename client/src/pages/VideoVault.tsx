@@ -258,7 +258,7 @@ export default function VideoVault() {
   const { isPro, isLoading: subLoading, tier, isSyncError, refetch: refetchUserSync } = useSubscription();
   const [active, setActive] = useState<VaultItem | null>(null);
 
-  /** Same /api/videos list as Admin Command Center; refetched for all visitors (playback stays Pro). */
+  /** Same /api/videos list as Admin Command Center; guests can browse and play while PUBLIC_BROWSE is on. */
   const {
     data: apiVideos = [],
     isLoading: listLoading,
@@ -266,7 +266,7 @@ export default function VideoVault() {
     error: listErrorObj,
     refetch: refetchVideos,
   } = useQuery<TutorialVideo[]>({
-    queryKey: ["/api/videos", address ?? ""],
+    queryKey: ["/api/videos", address ?? "guest"],
     queryFn: async () => {
       const headers: Record<string, string> = {};
       if (address?.trim()) {
@@ -295,7 +295,6 @@ export default function VideoVault() {
     gcTime: 10 * 60_000,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
-    enabled: Boolean(address),
   });
 
   const items = useMemo(
@@ -351,8 +350,8 @@ export default function VideoVault() {
                   A premium lesson library designed around the exact workflows your members are paying for.
                 </h1>
                 <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-                  Start with the spoken platform walkthroughs (included in the app build). Pro lessons from the academy
-                  sit in the groups below and play for subscribed wallets.
+                  Start with the spoken platform walkthroughs (included in the app build). Academy lessons in the groups
+                  below play for every visitor while the platform is unlocked for recording.
                 </p>
               </div>
             </div>
@@ -553,16 +552,7 @@ export default function VideoVault() {
                 </Button>
               </div>
               {active.videoUrl.trim() ? (
-                isPlatformWalkthroughUrl(active.videoUrl) || isPro === true ? (
-                  <PlayerFrame key={active.id} url={active.videoUrl} title={active.title} />
-                ) : isPro === false ? (
-                  <VaultUpgradeInline />
-                ) : (
-                  <div className="flex min-h-[200px] items-center justify-center text-sm text-muted-foreground">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Checking playback access…
-                  </div>
-                )
+                <PlayerFrame key={active.id} url={active.videoUrl} title={active.title} />
               ) : (
                 <p className="text-sm text-muted-foreground text-center py-8 rounded-lg border border-dashed">
                   No playable URL for this lesson. Re-save the video in Command Center with a YouTube link, Vimeo, or

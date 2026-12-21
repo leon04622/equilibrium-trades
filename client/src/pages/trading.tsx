@@ -156,9 +156,9 @@ export default function Trading({ visible = true }: TradingProps) {
       if (!res.ok) throw new Error("Failed to load patterns");
       return res.json();
     },
-    enabled: visible && isConnected && hasAccess("ai_signals") && !coin.startsWith("@"),
+    enabled: visible && hasAccess("ai_signals") && !coin.startsWith("@"),
     staleTime: 12_000,
-    refetchInterval: visible && isConnected && hasAccess("ai_signals") && !coin.startsWith("@") ? 25_000 : false,
+    refetchInterval: visible && hasAccess("ai_signals") && !coin.startsWith("@") ? 25_000 : false,
   });
 
   const aiPatternStatusForJournal = useMemo(() => {
@@ -179,7 +179,7 @@ export default function Trading({ visible = true }: TradingProps) {
   }, [eduPatternsRaw, coin, chartInterval]);
 
   // Tier 1: anyone can use the native chart; Tier 2: AI scans + indicator stack are Pro-gated in-chart
-  const canUseAIPatterns = isConnected && hasAccess("ai_signals");
+  const canUseAIPatterns = hasAccess("ai_signals");
   const lockPremiumIndicatorStack = showIndicators && !canUseAIPatterns;
 
   const handleAIChartToggle = (checked: boolean) => {
@@ -734,7 +734,7 @@ export default function Trading({ visible = true }: TradingProps) {
 
       {/* Bottom — positions and orders panel — always reserved on desktop so TP/SL stays on screen */}
       <div className={cn("shrink-0", isFullscreen && "hidden md:block")}>
-        <BottomTradingPanel coin={coin} onCoinChange={setCoin} />
+        <BottomTradingPanel coin={coin} currentPrice={price} onCoinChange={setCoin} />
       </div>
 
       {/* Mobile Order Entry Button - positioned above the collapsed bottom panel - hidden in fullscreen */}
