@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Activity, ArrowDownToLine, ArrowUpToLine, BookOpen, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -13,7 +13,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import type { LiquidityRadarPayload } from "@shared/liquidity-radar";
+import type { LiquidityBriefing, LiquidityRadarPayload } from "@shared/liquidity-radar";
+import { shouldReplaceHeldRead } from "@shared/liquidity-radar";
 
 interface Ticker {
   coin: string;
@@ -61,9 +62,26 @@ function RadarContent() {
 
   const payload = radarQuery.data;
   const report = payload?.report;
-  const briefing = report?.briefing;
+  const [heldRead, setHeldRead] = useState<{ coin: string; briefing: LiquidityBriefing; since: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const incoming = report?.briefing;
+    if (!incoming) return;
+    const now = Date.now();
+    setHeldRead((prev) => {
+      if (!prev || prev.coin !== coin) return { coin, briefing: incoming, since: now };
+      if (!shouldReplaceHeldRead(prev.briefing, incoming, now - prev.since)) return prev;
+      return { coin, briefing: incoming, since: now };
+    });
+  }, [coin, report?.briefing]);
+
+  const briefing = heldRead?.coin === coin ? heldRead.briefing : report?.briefing;
   const ageSec = payload ? Math.max(0, Math.round((Date.now() - payload.updatedAt) / 1000)) : null;
   const squeeze = briefing?.squeezeCall ?? "none";
+  const holdSec =
+    heldRead?.coin === coin ? Math.max(0, Math.round((Date.now() - heldRead.since) / 1000)) : null;
 
   return (
     <div className="flex h-full min-h-[70vh] flex-col bg-[#0c1018]" data-testid="liquidity-radar-page">
@@ -133,7 +151,7 @@ function RadarContent() {
             <Activity className="h-3.5 w-3.5" />
             {payload?.sources.hyperliquid ? "Live book" : "Waiting"}
             {ageSec != null ? ` · mid ${ageSec}s ago` : ""}
-            {briefing?.held ? " · thesis held" : ""}
+            {holdSec != null ? ` · thesis held ${holdSec}s` : ""}
           </span>
           <span className="font-mono">{report ? `${coin} ${formatPx(report.mid)}` : coin}</span>
         </div>
