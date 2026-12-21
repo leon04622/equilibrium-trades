@@ -10,7 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { useDepositSheet } from "@/lib/deposit-sheet-context";
 import { StatePanel } from "@/components/state-panel";
 
-export function AccountEquity() {
+export function AccountEquity({ compact = false }: { compact?: boolean }) {
   const {
     connected,
     accountValue,
@@ -46,6 +46,18 @@ export function AccountEquity() {
   };
 
   if (!connected) {
+    if (compact) {
+      return (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            Connect a wallet for live balances, or use Demo in the ticket.
+          </p>
+          <Button size="sm" className="h-8 shrink-0" onClick={() => connect()} data-testid="button-connect-equity">
+            Connect
+          </Button>
+        </div>
+      );
+    }
     return (
       <StatePanel
         icon={<Wallet className="h-6 w-6" />}

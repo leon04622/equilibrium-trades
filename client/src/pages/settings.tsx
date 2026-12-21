@@ -254,12 +254,12 @@ export default function Settings() {
                     <Info className="h-3.5 w-3.5 text-muted-foreground cursor-help" />
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Get notified when our AI identifies trading patterns like bull flags or head & shoulders</p>
+                    <p>Get notified when the market scanner finds trading patterns like bull flags or head & shoulders</p>
                   </TooltipContent>
                 </Tooltip>
               </div>
               <p className="text-sm text-muted-foreground">
-                Get notified when AI detects new patterns
+                Get notified when the scanner finds new patterns
               </p>
             </div>
             <Switch 

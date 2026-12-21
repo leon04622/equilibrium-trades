@@ -10,7 +10,7 @@ import { proCheckoutUrl, mentoringCheckoutUrl } from "@/lib/stripe-payment-links
 import { getPricingReferralWallet, PRICING_REF_SESSION_KEY } from "@/lib/pricing-referral";
 
 const proFeatures = [
-  "AI-powered pattern detection",
+  "Market scanner and pattern detection",
   "Real-time pattern alerts",
   "Full TradingView trading charts",
   "Live trading — 200+ perp & spot markets",
@@ -486,7 +486,7 @@ export default function Pricing() {
             <p className="font-medium text-foreground">Trading Tools</p>
             <ul className="space-y-1">
               <li>• TradingView charts</li>
-              <li>• AI pattern detection</li>
+              <li>• Market scanner and pattern detection</li>
               <li>• Trade setup signals</li>
               <li>• RSI &amp; Stoch RSI</li>
             </ul>

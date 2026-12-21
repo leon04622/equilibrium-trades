@@ -58,7 +58,7 @@ export default function Patterns() {
                 <h1 className="text-3xl font-display font-bold">Pattern Library</h1>
               </div>
               <p className="max-w-2xl text-muted-foreground">
-                Master classic chart patterns plus the same structures the <span className="font-medium text-foreground">AI Signals</span>{" "}
+                Master classic chart patterns plus the same structures the <span className="font-medium text-foreground">Market Scanner</span>{" "}
                 scanner surfaces, from continuation flags and triangles to reversals and wedges.
               </p>
             </div>

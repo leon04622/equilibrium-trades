@@ -1,5 +1,5 @@
 /**
- * Binance USDT klines for strategy MAs (Crypto Lifer-style 21/200 on USDT pairs).
+ * Binance USDT klines for strategy MAs (Equilibrium 21/200 on USDT pairs).
  * Tries several public hosts — Railway often cannot reach api.binance.com.
  */
 

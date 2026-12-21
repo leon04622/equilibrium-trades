@@ -296,7 +296,7 @@ function TradingViewChartComponent({
               ad blocker or VPN, try allowing TradingView. You can switch to the native chart below or reload the page.
             </p>
             <Button size="sm" variant="outline" onClick={() => onUnavailable?.()}>
-              Use AI chart instead
+              Use Chart instead
             </Button>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, memo, useCallback, useMemo, type RefObject } from "react";
 import {
   createChart,
   ColorType,
@@ -30,6 +30,9 @@ import {
 } from "@/components/chart-drawing-overlay";
 import { ChartCandleCountdown } from "@/components/chart-candle-countdown";
 import { PatternAiOutline } from "@/components/pattern-ai-outline";
+import { EntryPatternPinBar } from "@/components/entry-pattern-pin-bar";
+import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
+import { liveSketchIsPinned, type LockedEntryPattern } from "@/lib/entry-pattern-pins";
 import { pickFeaturedChartSignals, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
 import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
@@ -127,7 +130,7 @@ function parseUsdtCandleFeed(raw: unknown): UsdtCandleFeed {
 }
 
 const USDT_NO_PAIR_WARNING =
-  "No Binance USDT pair for this Hyperliquid market. Patterns and 21/200 SMA are hidden — USDC price action and averages would not match Crypto Lifer's USDT chart.";
+  "No Binance USDT pair for this Hyperliquid market. Patterns and 21/200 SMA are hidden — USDC price action would not match the USDT 21/200 chart.";
 const USDT_FEED_DOWN_WARNING =
   "Binance USDT data is unavailable right now. Patterns and SMA are hidden — Hyperliquid USDC would show different price action and 21/200 levels.";
 
@@ -305,6 +308,66 @@ function listSignalsForChart(
   );
 }
 
+function ChartPatternOutlines({
+  lockedPins,
+  outlineSignals,
+  activeSignalId,
+  displayCandles,
+  mainChartRef,
+  candleSeriesRef,
+  mainContainerRef,
+  chartLayoutTick,
+  chartVersion,
+  orderGutter,
+}: {
+  lockedPins: LockedEntryPattern[];
+  outlineSignals: EducationalPatternSignal[];
+  activeSignalId?: string;
+  displayCandles: { t: number; h: number | string; l: number | string; c?: number | string }[];
+  mainChartRef: RefObject<IChartApi | null>;
+  candleSeriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
+  mainContainerRef: RefObject<HTMLDivElement | null>;
+  chartLayoutTick: number;
+  chartVersion: number;
+  orderGutter: number;
+}) {
+  return (
+    <>
+      {lockedPins.map((pin) => (
+        <PatternAiOutline
+          key={pin.id}
+          sketch={pin.sketch}
+          patternName={pin.patternName}
+          candles={displayCandles}
+          chartRef={mainChartRef}
+          seriesRef={candleSeriesRef}
+          paneRef={mainContainerRef}
+          layoutTick={chartLayoutTick}
+          chartReadyTick={chartVersion}
+          frozen
+          tone="trade"
+          orderGutter={orderGutter}
+        />
+      ))}
+      {outlineSignals.map((s) => (
+        <PatternAiOutline
+          key={s.id}
+          sketch={s.sketch}
+          patternName={s.patternName}
+          candles={displayCandles}
+          chartRef={mainChartRef}
+          seriesRef={candleSeriesRef}
+          paneRef={mainContainerRef}
+          layoutTick={chartLayoutTick}
+          chartReadyTick={chartVersion}
+          dimmed={s.id !== activeSignalId}
+          orderGutter={orderGutter}
+        />
+      ))}
+    </>
+  );
+}
+
 function PatternChartComponent({
   symbol = "BTC",
   interval = "5m",
@@ -315,6 +378,7 @@ function PatternChartComponent({
   hideIndicators = false,
   lockPremiumIndicatorStack = false,
 }: PatternChartProps) {
+  const { pinsOnChart, removePin, clearChartPins } = useEntryPatternPins();
   const outerRef = useRef<HTMLDivElement>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
   const mainContainerRef = useRef<HTMLDivElement>(null);
@@ -589,8 +653,8 @@ function PatternChartComponent({
     refetch: refetchPatterns,
   } = useQuery<EducationalPatternSignal[]>({
     queryKey: ["trade-journal-patterns", coin, interval, walletForPatterns],
-    refetchInterval: patternScanEnabled && walletForPatterns && !usdtNoPair ? 45_000 : false,
-    enabled: patternScanEnabled && Boolean(walletForPatterns),
+    refetchInterval: patternScanEnabled && !usdtNoPair ? 45_000 : false,
+    enabled: patternScanEnabled,
     queryFn: async () => {
       const u = new URL("/api/signals/patterns", window.location.origin);
       u.searchParams.set("coins", coin);
@@ -702,7 +766,7 @@ function PatternChartComponent({
     : activeSignal?.maFilterReason;
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
-  const smmaLabel = smaStatus ? "USDT SMA 21/200 (Binance · Crypto Lifer)" : "USDT scanner snapshot";
+  const smmaLabel = smaStatus ? "USDT SMA 21/200 (Binance)" : "USDT scanner snapshot";
 
   // ── Chart initialization — runs ONCE on mount, re-runs only if theme/hideIndicators changes ──
   useEffect(() => {
@@ -1350,12 +1414,24 @@ function PatternChartComponent({
 
   // A previous selection may still be in state for a render after a TF change.
   // Draw and scale only the current Binance scan, including developing and broken patterns.
-  const outlineSignals = useMemo(
-    () => patternScanEnabled && usdtStrategyLive && lastRenderedDataKey === `${coin}:${interval}:usdt`
-      ? tfPatternSignals.filter((s) => (s.sketch?.lines.length ?? 0) >= 2)
-      : [],
-    [patternScanEnabled, usdtStrategyLive, lastRenderedDataKey, coin, interval, tfPatternSignals],
-  );
+  const lockedPins = useMemo(() => pinsOnChart(coin, interval), [pinsOnChart, coin, interval]);
+
+  const outlineSignals = useMemo(() => {
+    const live =
+      patternScanEnabled && usdtStrategyLive && lastRenderedDataKey === `${coin}:${interval}:usdt`
+        ? tfPatternSignals.filter((s) => (s.sketch?.lines.length ?? 0) >= 2)
+        : [];
+    return live.filter(
+      (s) =>
+        !s.sketch ||
+        !liveSketchIsPinned(lockedPins, {
+          coin: s.coin,
+          timeframe: s.timeframe,
+          patternName: s.patternName,
+          sketch: s.sketch,
+        }),
+    );
+  }, [patternScanEnabled, usdtStrategyLive, lastRenderedDataKey, coin, interval, tfPatternSignals, lockedPins]);
 
   useEffect(() => {
     const scale = mainChartRef.current?.timeScale();
@@ -1477,21 +1553,18 @@ function PatternChartComponent({
                   liqRenderedExternally
                 />
                 <ChartDrawingCanvas />
-                {outlineSignals.map((s) => (
-                  <PatternAiOutline
-                    key={s.id}
-                    sketch={s.sketch}
-                    patternName={s.patternName}
-                    candles={displayCandles}
-                    chartRef={mainChartRef}
-                    seriesRef={candleSeriesRef}
-                    paneRef={mainContainerRef}
-                    layoutTick={chartLayoutTick}
-                    chartReadyTick={chartVersion}
-                    dimmed={s.id !== activeSignal?.id}
-                    orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
-                  />
-                ))}
+                <ChartPatternOutlines
+                  lockedPins={lockedPins}
+                  outlineSignals={outlineSignals}
+                  activeSignalId={activeSignal?.id}
+                  displayCandles={displayCandles}
+                  mainChartRef={mainChartRef}
+                  candleSeriesRef={candleSeriesRef}
+                  mainContainerRef={mainContainerRef}
+                  chartLayoutTick={chartLayoutTick}
+                  chartVersion={chartVersion}
+                  orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
+                />
                 <ChartDrawingInteractionLayer />
                 <ChartCandleCountdown
                   interval={interval}
@@ -1556,21 +1629,18 @@ function PatternChartComponent({
               entryRenderedExternally
               liqRenderedExternally
             />
-            {outlineSignals.map((s) => (
-              <PatternAiOutline
-                key={s.id}
-                sketch={s.sketch}
-                patternName={s.patternName}
-                candles={displayCandles}
-                chartRef={mainChartRef}
-                seriesRef={candleSeriesRef}
-                paneRef={mainContainerRef}
-                layoutTick={chartLayoutTick}
-                chartReadyTick={chartVersion}
-                dimmed={s.id !== activeSignal?.id}
-                orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
-              />
-            ))}
+            <ChartPatternOutlines
+              lockedPins={lockedPins}
+              outlineSignals={outlineSignals}
+              activeSignalId={activeSignal?.id}
+              displayCandles={displayCandles}
+              mainChartRef={mainChartRef}
+              candleSeriesRef={candleSeriesRef}
+              mainContainerRef={mainContainerRef}
+              chartLayoutTick={chartLayoutTick}
+              chartVersion={chartVersion}
+              orderGutter={chartPosition ? ORDER_TAG_WIDTH : 0}
+            />
             <ChartCandleCountdown
               interval={interval}
               candles={candles}
@@ -1627,7 +1697,7 @@ function PatternChartComponent({
           ) : null}
         </div>
 
-        {/* SMA legend — USDT only (Crypto Lifer) */}
+        {/* SMA legend — USDT 21/200 */}
         <div className="absolute top-1 right-8 z-10 pointer-events-none flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="inline-block w-4 h-0.5 bg-white" />
@@ -1763,7 +1833,7 @@ function PatternChartComponent({
             data-testid="chart-pattern-error"
           >
             <p className="text-[10px] font-semibold text-orange-300">
-              {patternAuthStatus === 403 ? "Pro required for AI patterns" : "Pattern scan unavailable"}
+              {patternAuthStatus === 403 ? "Pro required for the market scanner" : "Pattern scan unavailable"}
             </p>
             <p className="text-[9px] text-[#6b7a99] mt-1 leading-relaxed">
               {patternAuthStatus === 401
@@ -1809,14 +1879,20 @@ function PatternChartComponent({
             </div>
           </div>
         ) : null}
+        <EntryPatternPinBar
+          pins={lockedPins}
+          onRemove={removePin}
+          onClearAll={() => clearChartPins(coin, interval)}
+          className={drawingEnabled ? "left-12" : "left-2"}
+        />
       </div>
 
       {!hideIndicators && (
         <PremiumFeatureLock
           locked={lockPremiumIndicatorStack}
-          featureLabel="AI Pattern Detection & indicators"
+          featureLabel="Pattern scanner & indicators"
           title="Upgrade to Pro"
-          subtitle="Unlock RSI / Stoch RSI, Morning Star–style scans, and full AI pattern readouts."
+          subtitle="Unlock RSI / Stoch RSI, Morning Star–style scans, and full pattern readouts."
           className="flex flex-col flex-1 min-h-0"
         >
           <>

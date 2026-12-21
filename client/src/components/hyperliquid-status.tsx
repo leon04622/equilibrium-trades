@@ -126,7 +126,7 @@ export function HyperliquidStatus({
         ) : (
           <>
             <p className="text-sm text-muted-foreground">
-              Connect your trading account to start trading with AI-powered pattern detection.
+              Connect your trading account to start trading with the market scanner.
             </p>
             <Button 
               className="w-full gap-2" 

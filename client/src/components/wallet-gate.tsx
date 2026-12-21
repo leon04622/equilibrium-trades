@@ -114,7 +114,7 @@ export function WalletGate({ children }: { children: React.ReactNode }) {
           {[
             { icon: TrendingUp, label: "21/200 SMA Strategy" },
             { icon: Shield, label: "Non-Custodial Trading" },
-            { icon: Zap, label: "AI Pattern Detection" },
+            { icon: Zap, label: "Market Scanner" },
           ].map(({ icon: Icon, label }) => (
             <div key={label} className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-card border border-border/50">
               <Icon className="h-5 w-5 text-primary" />

@@ -1,5 +1,5 @@
 // SMA Crossover & Pattern Detection System
-// Based on Crypto Lifer (cryptolifer.com / LIFER_5ma): 21 & 200 *simple* SMA on USDT.
+// Equilibrium 21 & 200 simple SMA on Binance USDT.
 // He charts USDT on TradingView (not Hyperliquid USDC). Binance USDT klines are the feed.
 // 
 // PATTERNS DETECTED:
@@ -158,7 +158,7 @@ function scanPatternWindows(
   return [best];
 }
 
-/** Last-bar simple SMA (TradingView SMA, Crypto Lifer LIFER_5ma). */
+/** Last-bar simple SMA (TradingView SMA). */
 export function calculateSimpleSMA(prices: number[], period: number): number | null {
   if (prices.length < period) return null;
   let sum = 0;
@@ -184,7 +184,7 @@ export function calculateSMAFromCandles(candles: HyperliquidCandle[]): SMAValues
   };
 }
 
-/** Crypto Lifer 21/200 — Binance USDT simple SMA only. Never Hyperliquid USDC. */
+/** Equilibrium 21/200 — Binance USDT simple SMA only. Never Hyperliquid USDC. */
 export function calculateStrategySMA(
   _hlCandles: HyperliquidCandle[] | undefined,
   usdtCandles: HyperliquidCandle[] | undefined,

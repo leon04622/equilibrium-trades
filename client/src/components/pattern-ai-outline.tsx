@@ -9,7 +9,8 @@ import {
   type OutlineCandle,
 } from "@/lib/pattern-outline-from-candles";
 
-const stroke = "rgba(34, 211, 238, 0.94)";
+const LIVE_STROKE = "rgba(34, 211, 238, 0.94)";
+const TRADE_STROKE = "rgba(250, 204, 21, 0.95)";
 
 function toPx(
   chart: IChartApi,
@@ -34,6 +35,8 @@ export function PatternAiOutline({
   chartReadyTick = 0,
   dimmed = false,
   orderGutter = 0,
+  frozen = false,
+  tone = "live",
 }: {
   sketch?: PatternSketch | null;
   patternName?: string;
@@ -45,6 +48,9 @@ export function PatternAiOutline({
   chartReadyTick?: number;
   dimmed?: boolean;
   orderGutter?: number;
+  /** Taken-trade geometry: never re-snap to the forming bar. */
+  frozen?: boolean;
+  tone?: "live" | "trade";
 }) {
   const [paint, setPaint] = useState(0);
   const rafRef = useRef(0);
@@ -56,10 +62,15 @@ export function PatternAiOutline({
     });
   }, []);
 
-  const sketch = useMemo(
-    () => buildPatternOutlineFromCandles(candles ?? [], patternName ?? "", serverSketch),
-    [serverSketch, patternName, candles],
-  );
+  const stroke = tone === "trade" ? TRADE_STROKE : LIVE_STROKE;
+
+  const sketch = useMemo(() => {
+    if (frozen) {
+      if (!serverSketch || serverSketch.lines.length < 2 || /crossover/i.test(patternName ?? "")) return null;
+      return serverSketch;
+    }
+    return buildPatternOutlineFromCandles(candles ?? [], patternName ?? "", serverSketch);
+  }, [serverSketch, patternName, candles, frozen]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -228,7 +239,7 @@ export function PatternAiOutline({
     }
 
     return nodes.length > 0 ? nodes : null;
-  }, [sketch, chartRef, seriesRef, paneRef, candles, layoutTick, chartReadyTick, paint, dimmed, orderGutter]);
+  }, [sketch, chartRef, seriesRef, paneRef, candles, layoutTick, chartReadyTick, paint, dimmed, orderGutter, stroke]);
 
   if (!sketch) return null;
 
@@ -241,7 +252,7 @@ export function PatternAiOutline({
       width="100%"
       height="100%"
       pointerEvents="none"
-      data-testid="pattern-ai-outline"
+      data-testid={tone === "trade" ? "pattern-ai-outline-trade" : "pattern-ai-outline"}
       aria-hidden
     >
       {svg}

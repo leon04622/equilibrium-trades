@@ -52,7 +52,7 @@ export default function Dashboard() {
   const premiumHighlights = [
     {
       icon: Zap,
-      title: "Live AI workflow",
+      title: "Live scanner workflow",
       body: "Scan markets, validate structure, and move straight into execution without changing tools.",
     },
     {
@@ -97,7 +97,7 @@ export default function Dashboard() {
                 <div className="rounded-xl border border-primary/20 bg-background/70 p-4">
                   <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Signals today</p>
                   <p className="mt-2 text-2xl font-display font-bold">{patternsDetectedToday}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">Live AI-detected setups currently in the feed</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Live scanner setups currently in the feed</p>
                 </div>
                 <div className="rounded-xl border border-primary/20 bg-background/70 p-4">
                   <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Trading stack</p>
@@ -153,7 +153,7 @@ export default function Dashboard() {
           trend={{ value: 50, positive: true }}
         />
         <StatsCard
-          title="AI Signals Today"
+          title="Scanner today"
           value={patternsDetectedToday}
           subtitle="Active patterns detected"
           icon={Zap}
@@ -194,7 +194,7 @@ export default function Dashboard() {
                     <div className="flex-1">
                       <h3 className="font-semibold">Start Trading</h3>
                       <p className="text-sm text-muted-foreground">
-                        View live charts with AI pattern detection
+                        View live charts with the market scanner
                       </p>
                     </div>
                     <ArrowRight className="h-5 w-5 text-muted-foreground" />
@@ -365,7 +365,7 @@ export default function Dashboard() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="font-display text-base">Recent AI Signals</CardTitle>
+              <CardTitle className="font-display text-base">Recent scanner setups</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex items-center justify-between p-2 rounded-md bg-bullish/10">

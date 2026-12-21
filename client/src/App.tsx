@@ -8,6 +8,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme";
 import { TradingProvider } from "@/lib/trading-context";
+import { EntryPatternPinsProvider } from "@/components/entry-pattern-pins-context";
 import { WalletProvider } from "@/lib/wallet-context";
 import { AuthProvider } from "@/context/AuthContext";
 import { UserPersistenceProvider } from "@/context/UserContext";
@@ -65,7 +66,7 @@ const PAGE_META: Array<{ match: (pathname: string) => boolean; title: string; su
   { match: (pathname) => pathname.startsWith("/candles"), title: "Candlesticks", subtitle: "Learn the candle behaviour behind market intent." },
   { match: (pathname) => pathname.startsWith("/learn"), title: "Courses", subtitle: "Structured lessons tied to the way the platform is actually used." },
   { match: (pathname) => pathname.startsWith("/videos"), title: "Educational Vault", subtitle: "Academy lessons published from Command Center." },
-  { match: (pathname) => pathname.startsWith("/signals"), title: "AI Signals", subtitle: "Review live pattern opportunities with more context." },
+  { match: (pathname) => pathname.startsWith("/signals"), title: "Market Scanner", subtitle: "Review live pattern opportunities with more context." },
   { match: (pathname) => pathname.startsWith("/heatmap"), title: "Heatmap", subtitle: "Track liquidity and hidden pressure across the book." },
   { match: (pathname) => pathname.startsWith("/liquidity"), title: "Liquidity read", subtitle: "One-page squeeze reading: where longs or shorts are likely to get pushed." },
   { match: (pathname) => pathname.startsWith("/journal"), title: "Journal", subtitle: "Review decisions and reinforce disciplined execution." },
@@ -116,6 +117,7 @@ function App() {
       <ThemeProvider>
         <AppErrorBoundary>
           <WalletProvider>
+            <EntryPatternPinsProvider>
             <AuthProvider>
             <UserPersistenceProvider>
             <UserTierSync />
@@ -158,6 +160,7 @@ function App() {
             </TradingProvider>
             </UserPersistenceProvider>
             </AuthProvider>
+            </EntryPatternPinsProvider>
           </WalletProvider>
         </AppErrorBoundary>
       </ThemeProvider>

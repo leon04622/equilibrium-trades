@@ -1,6 +1,6 @@
 import type { Time } from "lightweight-charts";
 
-/** Simple SMA — Crypto Lifer LIFER_5ma (TradingView MA, smoothing length = 1). */
+/** Simple SMA — Equilibrium 21/200 (TradingView SMA, smoothing length = 1). */
 export function calcSimpleSMA(
   vals: number[],
   times: Time[],

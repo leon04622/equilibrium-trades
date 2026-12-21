@@ -276,7 +276,7 @@ function buildEducationalSignalFromCandidate(
 }
 
 /**
- * Last-`limit` Binance USDT candles per interval (Crypto Lifer 21/200 source).
+ * Last-`limit` Binance USDT candles per interval (Equilibrium 21/200 source).
  */
 async function fetchMtfFeeds(
   coin: string,

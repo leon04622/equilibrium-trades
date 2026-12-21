@@ -106,16 +106,16 @@ export const pricingTiers: PricingTier[] = [
   },
   {
     id: "pro",
-    name: "AI Pro",
+    name: "Pro",
     price: 50,
     period: "month",
-    description: "AI-powered pattern detection and alerts",
+    description: "Market scanner, pattern detection, and alerts",
     icon: "pro",
     highlighted: true,
     badge: "Most Popular",
     features: [
       "Everything in Starter",
-      "AI-powered pattern detection",
+      "Market scanner and pattern detection",
       "Real-time pattern alerts",
       "Advanced educational content",
       "SMA crossover signals",
@@ -131,7 +131,7 @@ export const pricingTiers: PricingTier[] = [
     description: "1-on-1 coaching with 40-minute weekly Zoom calls",
     icon: "elite",
     features: [
-      "Everything in AI Pro",
+      "Everything in Pro",
       "Weekly 40-minute 1-on-1 Zoom call",
       "Personalized trading strategy review",
       "Live trade analysis sessions",

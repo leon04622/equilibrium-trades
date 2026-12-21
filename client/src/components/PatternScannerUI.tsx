@@ -531,7 +531,7 @@ export function PatternScannerUI() {
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <Activity className="h-6 w-6 md:h-8 md:w-8 text-primary" />
-          <h1 className="text-xl md:text-3xl font-display font-bold">AI Signals</h1>
+          <h1 className="text-xl md:text-3xl font-display font-bold">Market Scanner</h1>
         </div>
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs md:text-sm text-muted-foreground">
