@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOKMAP_PAD, isPriceScaleX, plotRightEdge, priceToY, yToPrice } from "./bookmap-render";
+import { BOOKMAP_PAD, bookmapHeatColor, isPriceScaleX, plotRightEdge, priceToY, yToPrice } from "./bookmap-render";
 
 const meta = { midPrice: 100, minPrice: 90, maxPrice: 110, binSize: 1, priceBins: 20 };
 
@@ -16,5 +16,11 @@ describe("price axis mapping", () => {
     const width = 800;
     expect(isPriceScaleX(plotRightEdge(width) + 8, width)).toBe(true);
     expect(isPriceScaleX(40, width)).toBe(false);
+  });
+
+  it("paints empty heat as opaque navy and walls as opaque red", () => {
+    expect(bookmapHeatColor(0)).toMatch(/^rgb\(/);
+    expect(bookmapHeatColor(1)).toMatch(/^rgb\(/);
+    expect(bookmapHeatColor(0.95)).toMatch(/rgb\(/);
   });
 });

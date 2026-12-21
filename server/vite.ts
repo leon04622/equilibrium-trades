@@ -18,6 +18,8 @@ export async function setupVite(server: Server, app: Express) {
   const vite = await createViteServer({
     ...viteConfig,
     configFile: false,
+    // `npm run dev` must compile `import.meta.env.DEV` as true so Tools (heatmap) skip the Pro gate locally.
+    mode: "development",
     customLogger: {
       ...viteLogger,
       error: (msg, options) => {

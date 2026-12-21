@@ -1,13 +1,14 @@
 import type { HeatmapCell, HeatmapGridMeta, HeatmapTrade } from "@shared/heatmap-grid";
 
-/** Layout pads — heatmap center, price axis + SVP on the right (Bookmap layout). */
+/** Layout pads — heatmap center, volume bars under heat, price axis + SVP on the right. */
 export const BOOKMAP_PAD = {
   left: 6,
   top: 4,
-  bottom: 22,
-  cob: 56,
-  priceAxis: 52,
-  svp: 44,
+  bottom: 48,
+  volumeBars: 26,
+  cob: 72,
+  priceAxis: 58,
+  svp: 56,
 } as const;
 
 /** Right edge of the liquidity heat (before COB / price / SVP). */
@@ -55,45 +56,53 @@ export function timeToX(
   return BOOKMAP_PAD.left + ratio * plotW;
 }
 
-/** Bookmap heat scale: dark blue → cyan → yellow → red */
-export function bookmapHeatColor(intensity: number): string | null {
-  const t = Math.min(1, Math.pow(Math.max(0, intensity), 0.38));
-  if (t < 0.012) {
-    return "rgba(12, 22, 40, 0.55)";
-  }
+function lerp(a: number, b: number, u: number): number {
+  return a + (b - a) * u;
+}
+
+/**
+ * Bookmap heat: opaque horizontal liquidity bands.
+ * Dark navy (empty) → deep blue → cyan/ice → yellow → orange → red (heavy rest).
+ */
+export function bookmapHeatColor(intensity: number): string {
+  const t = Math.min(1, Math.pow(Math.max(0, intensity), 0.42));
+  if (t < 0.02) return "rgb(11, 18, 28)";
 
   let r: number;
   let g: number;
   let b: number;
-  let a: number;
-
-  if (t < 0.18) {
-    const u = t / 0.18;
-    r = 8 + u * 6;
-    g = 18 + u * 90;
-    b = 38 + u * 110;
-    a = 0.25 + u * 0.25;
-  } else if (t < 0.42) {
-    const u = (t - 0.18) / 0.24;
-    r = 14 + u * 30;
-    g = 108 + u * 110;
-    b = 148 - u * 30;
-    a = 0.5 + u * 0.2;
-  } else if (t < 0.68) {
-    const u = (t - 0.42) / 0.26;
-    r = 44 + u * 190;
-    g = 218 - u * 30;
-    b = 118 - u * 90;
-    a = 0.7 + u * 0.12;
+  if (t < 0.16) {
+    const u = t / 0.16;
+    r = lerp(12, 18, u);
+    g = lerp(32, 78, u);
+    b = lerp(58, 130, u);
+  } else if (t < 0.34) {
+    const u = (t - 0.16) / 0.18;
+    r = lerp(18, 40, u);
+    g = lerp(78, 190, u);
+    b = lerp(130, 230, u);
+  } else if (t < 0.5) {
+    const u = (t - 0.34) / 0.16;
+    r = lerp(40, 210, u);
+    g = lerp(190, 245, u);
+    b = lerp(230, 250, u);
+  } else if (t < 0.7) {
+    const u = (t - 0.5) / 0.2;
+    r = lerp(210, 250, u);
+    g = lerp(245, 196, u);
+    b = lerp(250, 32, u);
+  } else if (t < 0.86) {
+    const u = (t - 0.7) / 0.16;
+    r = lerp(250, 236, u);
+    g = lerp(196, 92, u);
+    b = lerp(32, 18, u);
   } else {
-    const u = (t - 0.68) / 0.32;
-    r = 234 + u * 21;
-    g = 188 - u * 130;
-    b = 28 - u * 8;
-    a = 0.82 + u * 0.15;
+    const u = (t - 0.86) / 0.14;
+    r = lerp(236, 196, u);
+    g = lerp(92, 28, u);
+    b = lerp(18, 22, u);
   }
-
-  return `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
 }
 
 export type VolumeProfile = {
