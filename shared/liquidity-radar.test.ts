@@ -147,11 +147,14 @@ describe("buildLiquidityRadar", () => {
       ],
       previousWalls: first.walls,
       previousThesis: { squeezeCall: first.briefing.squeezeCall, heldSince: first.briefing.heldSince },
+      previousBriefing: first.briefing,
       venue: emptyVenue,
       now: t0 + 4_000,
     });
     expect(second.briefing.squeezeCall).toBe("long_squeeze");
     expect(second.briefing.held).toBe(true);
+    expect(second.briefing.headline).toBe(first.briefing.headline);
+    expect(second.briefing.readAloud).toBe(first.briefing.readAloud);
   });
 });
 

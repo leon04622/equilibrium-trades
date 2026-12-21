@@ -211,6 +211,7 @@ export async function refreshLiquidityRadar(coin: string): Promise<LiquidityRada
       asks,
       previousWalls: prev?.walls,
       previousThesis: prev?.thesis ?? null,
+      previousBriefing: prev?.payload.report.briefing ?? null,
       trades: mapTrades(trades),
       venue,
     });

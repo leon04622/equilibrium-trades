@@ -320,6 +320,24 @@ export function inferStopPockets(
   };
 }
 
+/** While the thesis is held, keep the last readable copy instead of rewriting magnets. */
+export function freezeHeldBriefing(
+  next: LiquidityBriefing,
+  previous: LiquidityBriefing | null | undefined,
+): LiquidityBriefing {
+  if (!next.held || !previous || previous.squeezeCall !== next.squeezeCall) return next;
+  return {
+    ...next,
+    push: previous.push,
+    headline: previous.headline,
+    readAloud: previous.readAloud,
+    paragraphs: previous.paragraphs,
+    sellStopsBelow: previous.sellStopsBelow,
+    buyStopsAbove: previous.buyStopsAbove,
+    watch: previous.watch,
+  };
+}
+
 export function holdSqueezeThesis(
   rawCall: LiquidityBriefing["squeezeCall"],
   previous: SqueezeThesis | null | undefined,
@@ -528,6 +546,7 @@ export function buildLiquidityRadar(input: {
   asks: BookLevel[];
   previousWalls?: LiquidityWall[];
   previousThesis?: SqueezeThesis | null;
+  previousBriefing?: LiquidityBriefing | null;
   trades?: AggressorTrade[];
   venue: VenueFunding;
   now?: number;
@@ -611,17 +630,20 @@ export function buildLiquidityRadar(input: {
   });
 
   const headline = events[0];
-  const briefing = buildLiquidityBriefing({
-    mid,
-    walls,
-    nearestBidWall,
-    nearestAskWall,
-    squeeze: squeeze.bias,
-    squeezeScore: squeeze.score,
-    events,
-    previousThesis: input.previousThesis,
-    now: input.now,
-  });
+  const briefing = freezeHeldBriefing(
+    buildLiquidityBriefing({
+      mid,
+      walls,
+      nearestBidWall,
+      nearestAskWall,
+      squeeze: squeeze.bias,
+      squeezeScore: squeeze.score,
+      events,
+      previousThesis: input.previousThesis,
+      now: input.now,
+    }),
+    input.previousBriefing,
+  );
   const summary = briefing.headline + " — " + briefing.paragraphs[0];
 
   return {
