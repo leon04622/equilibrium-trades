@@ -102,6 +102,54 @@ export function openDemoPosition(
   };
 }
 
+export function updateDemoTpsl(
+  account: DemoAccount,
+  positionId: string,
+  patch: { sl?: number | null; tp?: number | null },
+): { ok: true; account: DemoAccount } | { ok: false; error: string } {
+  const pos = account.positions.find((p) => p.id === positionId);
+  if (!pos) return { ok: false, error: "Demo position not found." };
+  const next: DemoPosition = {
+    ...pos,
+    sl: patch.sl !== undefined ? patch.sl : pos.sl,
+    tp: patch.tp !== undefined ? patch.tp : pos.tp,
+  };
+  return {
+    ok: true,
+    account: {
+      ...account,
+      positions: account.positions.map((p) => (p.id === positionId ? next : p)),
+    },
+  };
+}
+
+/** Close a demo position when mark crosses its SL or TP. SL wins if both hit in one tick. */
+export function applyDemoStops(
+  account: DemoAccount,
+  marks: Record<string, number>,
+  now = new Date().toISOString(),
+): DemoAccount {
+  let acc = account;
+  for (const p of account.positions) {
+    const live = acc.positions.find((x) => x.id === p.id);
+    if (!live) continue;
+    const mark = marks[live.coin] ?? 0;
+    if (!(mark > 0)) continue;
+    let fill: number | null = null;
+    if (live.side === "long") {
+      if (live.sl != null && live.sl > 0 && mark <= live.sl) fill = live.sl;
+      else if (live.tp != null && live.tp > 0 && mark >= live.tp) fill = live.tp;
+    } else {
+      if (live.sl != null && live.sl > 0 && mark >= live.sl) fill = live.sl;
+      else if (live.tp != null && live.tp > 0 && mark <= live.tp) fill = live.tp;
+    }
+    if (fill == null) continue;
+    const closed = closeDemoPosition(acc, live.id, fill, now);
+    if (closed.ok) acc = closed.account;
+  }
+  return acc;
+}
+
 export function closeDemoPosition(
   account: DemoAccount,
   positionId: string,

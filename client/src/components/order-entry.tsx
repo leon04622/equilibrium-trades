@@ -4,13 +4,15 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Loader2, ShieldCheck, Zap } from "lucide-react";
 import { computePretradeRisk, formatUsd } from "@shared/pretrade-risk";
-import { DEMO_START_CASH, demoEquity, type DemoAccount } from "@shared/demo-trading";
+import { applyDemoStops, DEMO_START_CASH, demoEquity, type DemoAccount } from "@shared/demo-trading";
 import {
+  DEMO_CHANGED_EVENT,
   flattenDemoTrade,
   isDemoMode,
   loadDemoAccount,
   placeDemoTrade,
   resetDemoAccount,
+  saveDemoAccount,
   setDemoMode,
 } from "@/lib/demo-trading-store";
 import { useTrading } from "@/lib/trading-context";
@@ -103,6 +105,25 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   } = useWallet();
   const { toast } = useToast();
   const { ensureTradeReady } = useTradeHandshake();
+
+  useEffect(() => {
+    const sync = () => {
+      setDemoOn(isDemoMode());
+      setDemoAccount(loadDemoAccount());
+    };
+    window.addEventListener(DEMO_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(DEMO_CHANGED_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!demoOn || !(currentPrice > 0)) return;
+    const before = loadDemoAccount();
+    const next = applyDemoStops(before, { [coin]: currentPrice });
+    if (next.positions.length !== before.positions.length) {
+      saveDemoAccount(next);
+      setDemoAccount(next);
+    }
+  }, [demoOn, currentPrice, coin]);
 
   useEffect(() => {
     if (isSpot) { setMaxLev(1); setLeverage_(1); return; }
@@ -272,7 +293,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         const sideWord = isSpot ? (isBuy ? "Buy" : "Sell") : isBuy ? "Long" : "Short";
         toast({
           title: `Demo ${sideWord} filled`,
-          description: `${qty} ${coin} @ $${fmt(fillPrice)} · practice only — no live order was sent.`,
+          description: `${qty} ${coin} @ $${fmt(fillPrice)} · drag the green TP and red SL on the chart.`,
         });
         if (walletAddr) {
           try {
@@ -458,7 +479,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
             <p className="text-sm font-semibold">Order Entry</p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {demoOn
-                ? "Practice mode — fills locally against $10,000 demo cash. Nothing is sent to Hyperliquid."
+                ? "Practice mode — fills locally against $10,000 demo cash. After a fill, drag the green TP and red SL on the chart."
                 : "Build the trade with size, leverage, and protective levels before sending it live."}
             </p>
           </div>
@@ -626,6 +647,66 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
+      <div
+        className="rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-[12px] space-y-1.5"
+        data-testid="pretrade-risk"
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-tight text-foreground">
+          <Zap className="h-3.5 w-3.5 text-primary" />
+          Risk calculator
+        </div>
+        {risk ? (
+          <>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Notional</span>
+              <span className="font-mono">{formatUsd(risk.notional)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Leverage</span>
+              <span className="font-mono">{risk.leverage}x</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Margin</span>
+              <span className="font-mono">{formatUsd(risk.margin)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Est. fees (in + out)</span>
+              <span className="font-mono">{formatUsd(risk.roundTripFee)}</span>
+            </div>
+            {orderType === "market" && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Typical slippage</span>
+                  <span className="font-mono">{formatUsd(risk.typicalSlippageUsd)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Max IOC slippage (2%)</span>
+                  <span className="font-mono">{formatUsd(risk.maxMarketSlippageUsd)}</span>
+                </div>
+              </>
+            )}
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Potential loss at stop</span>
+              <span className={cn("font-mono", risk.potentialLoss != null ? "text-bearish" : "text-muted-foreground")}>
+                {risk.potentialLoss != null
+                  ? `${formatUsd(risk.potentialLoss)}${
+                      risk.potentialLossPctOfMargin != null
+                        ? ` (${risk.potentialLossPctOfMargin.toFixed(0)}% of margin)`
+                        : ""
+                    }`
+                  : "Add a stop"}
+              </span>
+            </div>
+            <p className="text-[10px] leading-snug text-muted-foreground">{risk.liquidationHint}</p>
+          </>
+        ) : (
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            Type a size or tap 25%–100%. Loss, fees, and slippage fill in here before you send. Set a stop below for
+            potential loss, or drag SL on the chart after a demo fill.
+          </p>
+        )}
+      </div>
+
       {/* TP / SL */}
       {!isSpot && (
         <div className="grid grid-cols-2 gap-2">
@@ -675,57 +756,6 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
               );
             })()}
           </div>
-        </div>
-      )}
-
-      {/* Order summary + risk calculator */}
-      {getSizeNum() > 0 && risk && (
-        <div className="rounded-xl border bg-muted/30 px-3 py-2 text-[11px] space-y-1.5" data-testid="pretrade-risk">
-          <div className="flex items-center gap-1 text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-            <Zap className="h-3 w-3" />
-            Risk before you send
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Notional</span>
-            <span className="font-mono">{formatUsd(risk.notional)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Leverage</span>
-            <span className="font-mono">{risk.leverage}x</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Margin</span>
-            <span className="font-mono">{formatUsd(risk.margin)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Est. fees (in + out)</span>
-            <span className="font-mono">{formatUsd(risk.roundTripFee)}</span>
-          </div>
-          {orderType === "market" && (
-            <>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Typical slippage</span>
-                <span className="font-mono">{formatUsd(risk.typicalSlippageUsd)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Max IOC slippage (2%)</span>
-                <span className="font-mono">{formatUsd(risk.maxMarketSlippageUsd)}</span>
-              </div>
-            </>
-          )}
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Potential loss at stop</span>
-            <span className={cn("font-mono", risk.potentialLoss != null ? "text-bearish" : "text-muted-foreground")}>
-              {risk.potentialLoss != null
-                ? `${formatUsd(risk.potentialLoss)}${
-                    risk.potentialLossPctOfMargin != null
-                      ? ` (${risk.potentialLossPctOfMargin.toFixed(0)}% of margin)`
-                      : ""
-                  }`
-                : "Add a stop"}
-            </span>
-          </div>
-          <p className="text-[10px] leading-snug text-muted-foreground">{risk.liquidationHint}</p>
         </div>
       )}
 

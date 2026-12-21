@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyDemoStops,
   closeDemoPosition,
   DEMO_START_CASH,
   demoEquity,
   emptyDemoAccount,
   openDemoPosition,
+  updateDemoTpsl,
 } from "./demo-trading";
 
 describe("demo trading", () => {
@@ -49,5 +51,39 @@ describe("demo trading", () => {
     if (!closed.ok) return;
     expect(closed.pnl).toBeGreaterThan(8);
     expect(closed.account.positions).toHaveLength(0);
+  });
+
+  it("stores dragged SL and TP on the open paper position", () => {
+    const opened = openDemoPosition(emptyDemoAccount(), {
+      coin: "BTC",
+      side: "long",
+      size: 0.01,
+      price: 50_000,
+      leverage: 10,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const moved = updateDemoTpsl(opened.account, opened.position.id, { sl: 49_000, tp: 52_000 });
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    expect(moved.account.positions[0]?.sl).toBe(49_000);
+    expect(moved.account.positions[0]?.tp).toBe(52_000);
+  });
+
+  it("closes a long when mark trades through the stop", () => {
+    const opened = openDemoPosition(emptyDemoAccount(), {
+      coin: "BTC",
+      side: "long",
+      size: 0.01,
+      price: 50_000,
+      leverage: 10,
+      sl: 49_000,
+      tp: 52_000,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const next = applyDemoStops(opened.account, { BTC: 48_900 });
+    expect(next.positions).toHaveLength(0);
+    expect(next.closed[0]?.exit).toBe(49_000);
   });
 });

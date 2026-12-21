@@ -16,6 +16,7 @@ import { useTheme } from "@/lib/theme";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWallet } from "@/lib/wallet-context";
 import { useTrading } from "@/lib/trading-context";
+import { useDemoChartOverlay } from "@/lib/use-demo-chart-overlay";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -379,7 +380,10 @@ function PatternChartComponent({
   const { positions, openOrders } = useTrading();
   const queryClient = useQueryClient();
   const coin = chartMarketSymbol(symbol);
-  const chartPosition = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
+  const { demoOn, demoPosition, demoOrders } = useDemoChartOverlay(coin, currentPrice);
+  const livePosition = positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0);
+  const chartPosition = demoOn && demoPosition ? demoPosition : livePosition;
+  const overlayOrders = demoOn && demoPosition ? demoOrders : openOrders;
 
   // After the visible chart is loaded, quietly cache nearby TFs (not all 9 at once — that stalled first paint).
   useEffect(() => {
@@ -1334,14 +1338,14 @@ function PatternChartComponent({
       setNativeTpslOverride({ tp: null, sl: null });
       return;
     }
-    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, openOrders);
+    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, overlayOrders);
     setNativeTpslOverride((o) => {
       const nextTp = o.tp != null && tpPrice != null && tpslPriceSynced(o.tp, tpPrice) ? null : o.tp;
       const nextSl = o.sl != null && slPrice != null && tpslPriceSynced(o.sl, slPrice) ? null : o.sl;
       if (nextTp === o.tp && nextSl === o.sl) return o;
       return { tp: nextTp, sl: nextSl };
     });
-  }, [coin, chartPosition, openOrders]);
+  }, [coin, chartPosition, overlayOrders]);
 
   // A previous selection may still be in state for a render after a TF change.
   // Draw and scale only the current Binance scan, including developing and broken patterns.
@@ -1367,7 +1371,7 @@ function PatternChartComponent({
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
-    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, openOrders);
+    const { tpPrice, slPrice } = selectTpSlOrders(coin, chartPosition, overlayOrders);
     const ghosts = chartPosition && ghostTpslPrices(
       chartPosition.entryPrice, chartPosition.markPrice, chartPosition.side === "long",
       (nativeTpslOverride.tp ?? tpPrice) != null, (nativeTpslOverride.sl ?? slPrice) != null,
@@ -1404,7 +1408,7 @@ function PatternChartComponent({
     // Autoscaling can move a draggable hit band without a time-range event.
     const frame = requestAnimationFrame(() => setChartLayoutTick((tick) => tick + 1));
     return () => cancelAnimationFrame(frame);
-  }, [coin, chartPosition, openOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
+  }, [coin, chartPosition, overlayOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {
     setNativeTpslOverride((o) => ({ ...o, [kind]: price }));

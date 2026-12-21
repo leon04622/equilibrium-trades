@@ -26,6 +26,8 @@ import {
   type TpslModifyOrderSpec,
 } from "@/lib/hyperliquid-client";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
+import { useDemoChartOverlay } from "@/lib/use-demo-chart-overlay";
+import { setDemoTpsl } from "@/lib/demo-trading-store";
 import {
   advanceTrailingRatchet,
   clampTpslDragPrice,
@@ -126,6 +128,7 @@ export function ApexSovereign({
   const { positions, openOrders, cancelHLOrder, placeTPSL, refreshAccount } = useTrading();
   const { address: walletAddress, hyperliquidSessionReady } = useWallet();
   const { toast } = useToast();
+  const { demoOn, demoPosition, demoOrders } = useDemoChartOverlay(coin, currentPrice);
 
   const drawing = useChartDrawMode();
   const cancelGestureRef = useRef<(() => void) | null>(null);
@@ -173,13 +176,15 @@ export function ApexSovereign({
 
   const [trailSession, setTrailSession] = useState<TrailingStopSession | null>(null);
 
-  const position = useMemo(
+  const livePosition = useMemo(
     () => positions.find((p) => sameMarketCoin(p.coin, coin) && p.size > 0),
     [positions, coin],
   );
+  const position = demoOn && demoPosition ? demoPosition : livePosition;
+  const overlayOrders = demoOn && demoPosition ? demoOrders : openOrders;
   const { tpOrder, slOrder, tpPrice, slPrice } = useMemo(
-    () => selectTpSlOrders(coin, position, openOrders),
-    [coin, position, openOrders],
+    () => selectTpSlOrders(coin, position, overlayOrders),
+    [coin, position, overlayOrders],
   );
 
   const tpOrderRef = useRef(tpOrder);
@@ -238,6 +243,8 @@ export function ApexSovereign({
 
   const positionRef = useRef(position);
   positionRef.current = position;
+  const demoOnRef = useRef(demoOn);
+  demoOnRef.current = demoOn;
   const currentPriceRef = useRef(currentPrice);
   currentPriceRef.current = currentPrice;
   const tpPriceRef = useRef(tpPrice);
@@ -1052,6 +1059,21 @@ export function ApexSovereign({
               : (slPriceRef.current ?? finalPrice);
 
         try {
+          if (demoOnRef.current) {
+            onPendingCommit(finalKind, finalPrice);
+            const patch = finalKind === "tp" ? { tp: finalPrice } : { sl: finalPrice };
+            const saved = setDemoTpsl(pos.id, patch);
+            if (saved.ok) {
+              toast({
+                title: finalKind === "tp" ? "Demo take profit" : "Demo stop loss",
+                description: `${finalKind === "tp" ? "TP" : "SL"}: $${fmt(finalPrice)} — paper only, drag again to move.`,
+              });
+            } else {
+              onPendingClear(finalKind);
+              toast({ title: "Demo TP/SL failed", description: saved.error, variant: "destructive" });
+            }
+            return;
+          }
           if (runModify) {
             onPendingCommit(finalKind, finalPrice);
             await Promise.resolve(runModify(finalPrice, finalKind));
@@ -1141,6 +1163,15 @@ export function ApexSovereign({
   /** Routes × on labels to venue exchange cancel for the bound oid. */
   const onCancel = useCallback(
     async (side: TpslSide) => {
+      if (demoOn && position) {
+        const saved = setDemoTpsl(position.id, side === "tp" ? { tp: null } : { sl: null });
+        toast(
+          saved.ok
+            ? { title: side === "tp" ? "Demo take profit cleared" : "Demo stop loss cleared" }
+            : { title: "Could not clear demo TP/SL", description: saved.error, variant: "destructive" },
+        );
+        return;
+      }
       const order = side === "tp" ? tpOrder : slOrder;
       if (!order?.oid) return;
       const result = await cancelHLOrder(position?.coin ?? coin, order.oid);
@@ -1154,7 +1185,7 @@ export function ApexSovereign({
           : { title: "Cancel failed", description: result.error, variant: "destructive" },
       );
     },
-    [tpOrder, slOrder, coin, position?.coin, cancelHLOrder, toast],
+    [demoOn, tpOrder, slOrder, coin, position, cancelHLOrder, toast],
   );
 
   if (!position || box.w <= 0) return null;
