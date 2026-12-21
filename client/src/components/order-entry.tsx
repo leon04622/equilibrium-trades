@@ -2,12 +2,11 @@ import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Loader2, ShieldCheck, Zap } from "lucide-react";
+import { Loader2, ShieldCheck } from "lucide-react";
 import { computePretradeRisk, formatUsd } from "@shared/pretrade-risk";
 import { applyDemoStops, DEMO_START_CASH, demoEquity, type DemoAccount } from "@shared/demo-trading";
 import {
   DEMO_CHANGED_EVENT,
-  flattenDemoTrade,
   isDemoMode,
   loadDemoAccount,
   placeDemoTrade,
@@ -647,66 +646,6 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
-      <div
-        className="rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-[12px] space-y-1.5"
-        data-testid="pretrade-risk"
-      >
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-tight text-foreground">
-          <Zap className="h-3.5 w-3.5 text-primary" />
-          Risk calculator
-        </div>
-        {risk ? (
-          <>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Notional</span>
-              <span className="font-mono">{formatUsd(risk.notional)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Leverage</span>
-              <span className="font-mono">{risk.leverage}x</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Margin</span>
-              <span className="font-mono">{formatUsd(risk.margin)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Est. fees (in + out)</span>
-              <span className="font-mono">{formatUsd(risk.roundTripFee)}</span>
-            </div>
-            {orderType === "market" && (
-              <>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Typical slippage</span>
-                  <span className="font-mono">{formatUsd(risk.typicalSlippageUsd)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Max IOC slippage (2%)</span>
-                  <span className="font-mono">{formatUsd(risk.maxMarketSlippageUsd)}</span>
-                </div>
-              </>
-            )}
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Potential loss at stop</span>
-              <span className={cn("font-mono", risk.potentialLoss != null ? "text-bearish" : "text-muted-foreground")}>
-                {risk.potentialLoss != null
-                  ? `${formatUsd(risk.potentialLoss)}${
-                      risk.potentialLossPctOfMargin != null
-                        ? ` (${risk.potentialLossPctOfMargin.toFixed(0)}% of margin)`
-                        : ""
-                    }`
-                  : "Add a stop"}
-              </span>
-            </div>
-            <p className="text-[10px] leading-snug text-muted-foreground">{risk.liquidationHint}</p>
-          </>
-        ) : (
-          <p className="text-[11px] leading-snug text-muted-foreground">
-            Type a size or tap 25%–100%. Loss, fees, and slippage fill in here before you send. Set a stop below for
-            potential loss, or drag SL on the chart after a demo fill.
-          </p>
-        )}
-      </div>
-
       {/* TP / SL */}
       {!isSpot && (
         <div className="grid grid-cols-2 gap-2">
@@ -759,6 +698,41 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
 
+      <div
+        className="rounded-lg border bg-muted/25 px-3 py-2 text-[11px] space-y-1"
+        data-testid="pretrade-risk"
+      >
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-foreground">Order value</span>
+          <span className="font-mono">{risk ? formatUsd(risk.notional) : "—"}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-muted-foreground">Margin</span>
+          <span className="font-mono">{risk ? formatUsd(risk.margin) : "—"} · {risk ? `${risk.leverage}x` : "—"}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-muted-foreground">Est. fees</span>
+          <span className="font-mono">{risk ? formatUsd(risk.roundTripFee) : "—"}</span>
+        </div>
+        {orderType === "market" && (
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">Est. slippage</span>
+            <span className="font-mono">{risk ? formatUsd(risk.typicalSlippageUsd) : "—"}</span>
+          </div>
+        )}
+        <div className="flex items-center justify-between">
+          <span className="text-muted-foreground">Loss if SL hits</span>
+          <span className={cn("font-mono", risk?.potentialLoss != null ? "text-bearish" : "text-muted-foreground")}>
+            {risk?.potentialLoss != null ? formatUsd(risk.potentialLoss) : "Set stop"}
+          </span>
+        </div>
+        {risk ? (
+          <p className="text-[10px] leading-snug text-muted-foreground">{risk.liquidationHint}</p>
+        ) : (
+          <p className="text-[10px] leading-snug text-muted-foreground">Enter a size to fill cost, fees, and slippage.</p>
+        )}
+      </div>
+
       {/* Buy / Sell buttons */}
       <div className="grid grid-cols-2 gap-2 pt-1">
         <Button
@@ -790,48 +764,17 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       )}
 
       {demoOn && (
-        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" data-testid="demo-positions">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Practice positions</p>
-            <button
-              type="button"
-              className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
-              onClick={() => setDemoAccount(resetDemoAccount())}
-              data-testid="reset-demo-account"
-            >
-              Reset ${DEMO_START_CASH.toLocaleString()}
-            </button>
-          </div>
-          {demoAccount.positions.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">No open demo trades. Long or short to practise.</p>
-          ) : (
-            demoAccount.positions.map((p) => {
-              const mark = p.coin === coin ? currentPrice : p.entry;
-              const pnl = p.side === "long" ? p.size * (mark - p.entry) : p.size * (p.entry - mark);
-              return (
-                <div key={p.id} className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-mono">
-                    {p.side} {p.size} {p.coin} @ {fmt(p.entry)}
-                  </span>
-                  <span className={cn("font-mono", pnl >= 0 ? "text-bullish" : "text-bearish")}>
-                    {formatUsd(pnl)}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-6 px-2 text-[10px]"
-                    onClick={() => {
-                      const closed = flattenDemoTrade(p.id, mark);
-                      if (closed.ok) setDemoAccount(closed.account);
-                    }}
-                  >
-                    Close
-                  </Button>
-                </div>
-              );
-            })
-          )}
-        </div>
+        <p className="text-center text-[11px] text-muted-foreground" data-testid="demo-positions">
+          Demo fills open in the Positions tab below, labelled Demo.{" "}
+          <button
+            type="button"
+            className="underline-offset-2 hover:underline"
+            onClick={() => setDemoAccount(resetDemoAccount())}
+            data-testid="reset-demo-account"
+          >
+            Reset ${DEMO_START_CASH.toLocaleString()}
+          </button>
+        </p>
       )}
     </div>
   );

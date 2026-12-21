@@ -47,6 +47,8 @@ export interface Position {
   unrealizedPnlPercent: number;
   liquidationPrice: number;
   openedAt: Date;
+  /** Paper fill — localStorage only, not Hyperliquid. */
+  isDemo?: boolean;
 }
 
 export interface TradeRecord {
