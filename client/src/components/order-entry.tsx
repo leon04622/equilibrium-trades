@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { demoWorkspaceHref, liveWorkspaceHref } from "@/lib/trading-workspace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,12 +17,10 @@ import { computePretradeRisk, formatUsd } from "@shared/pretrade-risk";
 import { applyDemoStops, demoEquity, type DemoAccount } from "@shared/demo-trading";
 import {
   DEMO_CHANGED_EVENT,
-  isDemoMode,
   loadDemoAccount,
   placeDemoTrade,
   resetDemoAccount,
   saveDemoAccount,
-  setDemoMode,
 } from "@/lib/demo-trading-store";
 import { useTrading } from "@/lib/trading-context";
 import { useWallet } from "@/lib/wallet-context";
@@ -60,6 +60,8 @@ interface OrderEntryProps {
   pairLabel?: string;
   /** Best Market Scanner pattern status for this symbol/timeframe — drives entry grade */
   aiPatternStatus?: TradeJournalPatternStatus | null;
+  /** Route-owned paper desk (`/demo`). Live desk is `/trading`. */
+  demoWorkspace?: boolean;
 }
 
 function fmt(p: number): string {
@@ -86,7 +88,14 @@ function tpslDirectionError(
   return "";
 }
 
-export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPatternStatus }: OrderEntryProps) {
+export function OrderEntry({
+  coin,
+  currentPrice,
+  onOrderSubmit,
+  pairLabel,
+  aiPatternStatus,
+  demoWorkspace = false,
+}: OrderEntryProps) {
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [size, setSize] = useState("");
   const [limitPrice, setLimitPrice] = useState("");
@@ -97,7 +106,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pending, setPending] = useState<{ isBuy: boolean; qty: number } | null>(null);
   const [previewSide, setPreviewSide] = useState<"long" | "short">("long");
-  const [demoOn, setDemoOn] = useState(() => isDemoMode());
+  const demoOn = demoWorkspace;
   const [demoAccount, setDemoAccount] = useState<DemoAccount>(() => loadDemoAccount());
   const [szDecimals, setSzDecimals] = useState(5);
   const [sizePct, setSizePct] = useState(0);
@@ -137,7 +146,6 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
 
   useEffect(() => {
     const sync = () => {
-      setDemoOn(isDemoMode());
       setDemoAccount(loadDemoAccount());
     };
     window.addEventListener(DEMO_CHANGED_EVENT, sync);
@@ -551,26 +559,26 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-    <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+    <div className="min-h-0 flex-1 space-y-1 overflow-hidden p-2">
       <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
+        <span
           className={cn(
             "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
             demoOn
               ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
               : "border-border text-muted-foreground",
           )}
-          onClick={() => {
-            const next = !demoOn;
-            setDemoOn(next);
-            setDemoMode(next);
-            setDemoAccount(loadDemoAccount());
-          }}
-          data-testid="toggle-demo-mode"
+          data-testid="workspace-mode-badge"
         >
-          {demoOn ? "Demo on" : "Demo off"}
-        </button>
+          {demoOn ? "Demo desk" : "Live desk"}
+        </span>
+        <Link
+          to={demoOn ? liveWorkspaceHref(coin) : demoWorkspaceHref(coin)}
+          className="text-[10px] font-medium text-primary underline-offset-2 hover:underline"
+          data-testid="link-switch-workspace"
+        >
+          {demoOn ? "Go to live" : "Open demo"}
+        </Link>
         <div className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
           <ShieldCheck className="h-3 w-3 text-primary" />
           {isSpot ? "Spot" : "Perps"}
@@ -733,7 +741,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
     </div>
 
       <div
-        className="shrink-0 space-y-1.5 border-t bg-card p-2.5"
+        className="shrink-0 space-y-1 border-t bg-card p-2"
         data-testid="trade-ticket-footer"
       >
       {!isSpot && (
@@ -789,7 +797,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
         </div>
       )}
       <div
-        className="rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-[11px] space-y-0.5"
+        className="rounded-lg border border-primary/25 bg-primary/5 px-2 py-1 text-[11px] space-y-0"
         data-testid="pretrade-risk"
         title={risk?.liquidationHint}
       >
@@ -820,7 +828,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
       {/* Buy / Sell buttons */}
       <div className="grid grid-cols-2 gap-2">
         <Button
-          className="h-10 rounded-xl font-semibold bg-bullish hover:bg-bullish/90 text-white shadow-lg shadow-emerald-500/10"
+          className="h-9 rounded-xl font-semibold bg-bullish hover:bg-bullish/90 text-white shadow-lg shadow-emerald-500/10"
           onMouseEnter={() => setPreviewSide("long")}
           onFocus={() => setPreviewSide("long")}
           onClick={() => handleSubmit(true)}
@@ -830,7 +838,7 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
           {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : isSpot ? "Buy" : "Buy / Long"}
         </Button>
         <Button
-          className="h-10 rounded-xl font-semibold bg-bearish hover:bg-bearish/90 text-white shadow-lg shadow-rose-500/10"
+          className="h-9 rounded-xl font-semibold bg-bearish hover:bg-bearish/90 text-white shadow-lg shadow-rose-500/10"
           onMouseEnter={() => setPreviewSide("short")}
           onFocus={() => setPreviewSide("short")}
           onClick={() => handleSubmit(false)}
@@ -843,13 +851,17 @@ export function OrderEntry({ coin, currentPrice, onOrderSubmit, pairLabel, aiPat
 
       {!isConnected && !demoOn && (
         <p className="text-center text-[11px] text-muted-foreground">
-          Connect your wallet to trade live, or turn Demo on to practise with $10,000.
+          Connect your wallet to trade live, or{" "}
+          <Link to={demoWorkspaceHref(coin)} className="text-primary underline-offset-2 hover:underline">
+            open Demo
+          </Link>{" "}
+          to practise with $10,000.
         </p>
       )}
 
       {demoOn && (
         <p className="text-center text-[10px] text-muted-foreground" data-testid="demo-positions">
-          Fills show as Demo in Positions. Confirm before send.
+          Demo fills in Positions. Confirm before send.
         </p>
       )}
       </div>

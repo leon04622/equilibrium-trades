@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
+import { isDemoTradingPath, isTradingWorkspacePath } from "@/lib/trading-workspace";
+import { setDemoMode } from "@/lib/demo-trading-store";
 import { PatternChart } from "@/components/pattern-chart";
 import { TradingViewChart } from "@/components/trading-view-chart";
 import { SymbolSelector } from "@/components/symbol-selector";
@@ -27,7 +29,6 @@ import { coinToTradingViewSymbol } from "@/lib/tradingview-symbol";
 import { persistTradingViewWorkspace } from "@/lib/tradingview-chart-url";
 import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
 import { pickFeaturedChartSignals, type PatternSketch } from "@shared/pattern-sketch";
-import { DEMO_CHANGED_EVENT, isDemoMode } from "@/lib/demo-trading-store";
 
 const LS_COIN = "eq_trading_coin";
 const LS_TF = "eq_trading_timeframe";
@@ -90,7 +91,8 @@ export default function Trading({ visible = true }: TradingProps) {
   const [mobileTab, setMobileTab] = useState<MobileTab>("chart");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isResolvingCoin, setIsResolvingCoin] = useState(false);
-  const [demoOn, setDemoOn] = useState(() => isDemoMode());
+  const { pathname, search } = useLocation();
+  const demoOn = isDemoTradingPath(pathname);
   const { toast } = useToast();
   const { updatePrices, refreshAccount, connected: tradingConnected } = useTrading();
   const { openPaywall } = usePaywall();
@@ -99,16 +101,12 @@ export default function Trading({ visible = true }: TradingProps) {
   const { pinOnFill } = useEntryPatternPins();
 
   useEffect(() => {
-    const sync = () => setDemoOn(isDemoMode());
-    window.addEventListener(DEMO_CHANGED_EVENT, sync);
-    return () => window.removeEventListener(DEMO_CHANGED_EVENT, sync);
-  }, []);
+    setDemoMode(demoOn);
+  }, [demoOn]);
 
-  const { pathname, search } = useLocation();
-
-  // When navigating to /trading?coin=XXX or /trade?coin=XXX, sync selected coin.
+  // When navigating to /trading?coin=XXX, /trade?coin=XXX, or /demo?coin=XXX, sync selected coin.
   useEffect(() => {
-    if (pathname !== "/trading" && pathname !== "/trade") return;
+    if (!isTradingWorkspacePath(pathname)) return;
     const params = new URLSearchParams(search || window.location.search);
     if (params.get("tv_session") === "1") {
       setChartEngine("tradingview");
@@ -531,7 +529,7 @@ export default function Trading({ visible = true }: TradingProps) {
             "flex flex-col gap-1.5 px-1 md:px-2 py-1 border-b shrink-0",
             mobileTab !== "chart" && !isFullscreen && "hidden md:flex"
           )}>
-            <ChartBalanceBar className="w-full" />
+            {!demoOn && <ChartBalanceBar className="w-full" />}
             <TradingPnlCards className="w-full" />
           <div className="flex items-center justify-between gap-1 md:gap-2">
             {/* Fullscreen toggle for mobile - exit button when fullscreen */}
@@ -753,9 +751,10 @@ export default function Trading({ visible = true }: TradingProps) {
         </div>
 
         {/* Right side - Order Entry Panel */}
-        <div className={cn(
-          "border-l hidden min-h-0 flex-col bg-card/30 md:flex w-72 xl:w-80",
-        )}>
+        <div
+          className="hidden h-full min-h-0 w-72 flex-col overflow-hidden border-l bg-card/30 md:flex xl:w-80"
+          data-testid="trading-order-rail"
+        >
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <OrderEntry
@@ -764,10 +763,11 @@ export default function Trading({ visible = true }: TradingProps) {
                 onOrderSubmit={handleOrderSubmit}
                 pairLabel={`${displaySymbol}/USDT`}
                 aiPatternStatus={aiPatternStatusForJournal}
+                demoWorkspace={demoOn}
               />
             </div>
             {!demoOn && (
-              <div className="shrink-0 border-t p-3">
+              <div className="shrink-0 border-t px-2 py-1.5">
                 <AccountEquity compact />
               </div>
             )}
@@ -807,6 +807,7 @@ export default function Trading({ visible = true }: TradingProps) {
                   onOrderSubmit={handleOrderSubmit}
                   pairLabel={`${displaySymbol}/USDT`}
                   aiPatternStatus={aiPatternStatusForJournal}
+                  demoWorkspace={demoOn}
                 />
               </div>
               {!demoOn && (

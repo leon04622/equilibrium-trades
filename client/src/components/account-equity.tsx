@@ -45,6 +45,40 @@ export function AccountEquity({ compact = false }: { compact?: boolean }) {
     return `$${v.toFixed(2)}`;
   };
 
+  if (compact && connected) {
+    return (
+      <div className="space-y-1" data-testid="account-equity-compact">
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-[11px] font-semibold">Equity</span>
+          <span className="font-mono text-xs tabular-nums">{formatValue(displayTotal)}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button variant="outline" size="sm" className="h-6 flex-1 px-1 text-[10px]" onClick={openTransfer} data-testid="button-transfer">
+            Transfer
+          </Button>
+          <Button
+            size="sm"
+            className="h-6 flex-1 px-1 text-[10px]"
+            onClick={walletUsdcArbitrum >= 0.01 ? openAddToTrading : () => navigate("/funding?tab=deposit")}
+            data-testid="button-deposit"
+          >
+            {walletUsdcArbitrum >= 0.01 ? "Add" : "Deposit"}
+          </Button>
+          <Button variant="outline" size="sm" className="h-6 flex-1 px-1 text-[10px]" onClick={() => navigate("/funding?tab=withdraw")} data-testid="button-withdraw">
+            Withdraw
+          </Button>
+        </div>
+        <div className="flex justify-between text-[10px] text-muted-foreground">
+          <span>Perp avail <span className="font-mono text-foreground">{formatValue(balance)}</span></span>
+          <span className={cn("font-mono", totalUnrealizedPnl > 0 ? "text-bullish" : totalUnrealizedPnl < 0 ? "text-bearish" : "")}>
+            PNL {totalUnrealizedPnl >= 0 ? "+" : ""}
+            {formatValue(totalUnrealizedPnl)}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   if (!connected) {
     if (compact) {
       return (

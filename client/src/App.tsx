@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { isTradingWorkspacePath } from "@/lib/trading-workspace";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Loader2, Sparkles } from "lucide-react";
 import { queryClient } from "./lib/queryClient";
@@ -60,7 +61,12 @@ const PAGE_META: Array<{ match: (pathname: string) => boolean; title: string; su
   {
     match: (pathname) => pathname === "/trade" || pathname.startsWith("/trading"),
     title: "Trading Workspace",
-    subtitle: "Move from structure to execution without context switching.",
+    subtitle: "Live Hyperliquid execution.",
+  },
+  {
+    match: (pathname) => pathname === "/demo" || pathname.startsWith("/demo/"),
+    title: "Demo Workspace",
+    subtitle: "Paper trading with $10,000 practice cash. Separate from live.",
   },
   { match: (pathname) => pathname.startsWith("/patterns"), title: "Pattern Library", subtitle: "Study the setup language behind cleaner decisions." },
   { match: (pathname) => pathname.startsWith("/candles"), title: "Candlesticks", subtitle: "Learn the candle behaviour behind market intent." },
@@ -214,7 +220,7 @@ function ShellHeader() {
 function TradingLayout() {
   const { pathname } = useLocation();
   const normalizedPath = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  const isTrading = normalizedPath === "/trading" || normalizedPath === "/trade";
+  const isTrading = isTradingWorkspacePath(normalizedPath);
 
   return (
     <>
