@@ -1,6 +1,8 @@
-/** Bookmap-style time aggregation for heat columns and volume dots. */
+/** Bookmap-style time aggregation: fine heat pixels vs clustered volume dots. */
 
-export const BOOKMAP_FINE_MS = 15_000;
+/** Heat column sample rate — Bookmap pixels are ~sub-second, not 15s–60m. */
+export const BOOKMAP_HEAT_MS = 500;
+export const BOOKMAP_FINE_MS = BOOKMAP_HEAT_MS;
 
 export const BOOKMAP_INTERVALS = [
   { id: "15s", label: "15s", ms: 15_000 },
@@ -19,8 +21,9 @@ export type BookmapIntervalId = (typeof BOOKMAP_INTERVALS)[number]["id"];
 
 export const DEFAULT_BOOKMAP_INTERVAL: BookmapIntervalId = "15s";
 
-/** ~8h of 15s samples — enough to roll up into 60m bars. */
-export const MAX_BOOK_SAMPLES = Math.floor((8 * 60 * 60 * 1000) / BOOKMAP_FINE_MS);
+/** ~20 minutes of 500ms heat (fills a ~800px plot at 1–2px/column). */
+export const MAX_BOOK_SAMPLES = Math.floor((20 * 60 * 1000) / BOOKMAP_HEAT_MS);
+export const MAX_HEAT_COLUMNS = 800;
 
 export const MAX_BOOKMAP_TRADES = 4000;
 
@@ -44,8 +47,19 @@ export type BookSample = {
   asks: { price: number; size: number }[];
 };
 
+export function downsampleSamples(samples: BookSample[], maxCols = MAX_HEAT_COLUMNS): BookSample[] {
+  if (samples.length <= maxCols) return samples;
+  const out: BookSample[] = [];
+  const step = samples.length / maxCols;
+  for (let i = 0; i < maxCols; i++) {
+    out.push(samples[Math.min(samples.length - 1, Math.floor(i * step))]);
+  }
+  out[out.length - 1] = samples[samples.length - 1];
+  return out;
+}
+
 export function upsertFineSample(samples: BookSample[], snapshot: BookSample): BookSample[] {
-  const bucket = alignBucket(snapshot.timestamp, BOOKMAP_FINE_MS);
+  const bucket = alignBucket(snapshot.timestamp, BOOKMAP_HEAT_MS);
   const stored: BookSample = { ...snapshot, timestamp: bucket };
   const last = samples[samples.length - 1];
   if (last && alignBucket(last.timestamp, BOOKMAP_FINE_MS) === bucket) {
@@ -132,13 +146,35 @@ export function volumeBarsFromDots(dots: ClusteredVolumeDot[]): VolumeBar[] {
   return dots.map((d) => ({ time: d.time, buy: d.buySize, sell: d.sellSize }));
 }
 
-/** Pin live columns to the right of a fixed bar-count window (Bookmap time axis). */
+/**
+ * Rolling window so each 500ms sample is ~1px. New heat paints from the right
+ * (Bookmap). Stretching a few seconds of data across the plot makes Lego columns.
+ */
+export const BOOKMAP_VISIBLE_COLUMNS = 240;
+
+export function visibleHeatTimeWindow(
+  columnTimes: number[],
+  heatMs = BOOKMAP_HEAT_MS,
+  visibleColumns = BOOKMAP_VISIBLE_COLUMNS,
+): { minTime: number; maxTime: number } {
+  const step = heatMs > 0 ? heatMs : BOOKMAP_HEAT_MS;
+  const last =
+    columnTimes.length > 0 ? columnTimes[columnTimes.length - 1] : Date.now();
+  const first = columnTimes.length > 0 ? columnTimes[0] : last;
+  const maxTime = last + step;
+  const dataMs = Math.max(step, last - first + step);
+  const maxMs = Math.max(8, visibleColumns) * step;
+  const windowMs = Math.min(maxMs, Math.max(dataMs * 1.15, Math.min(50_000, maxMs)));
+  return { minTime: maxTime - windowMs, maxTime };
+}
+
+/** @deprecated Use visibleHeatTimeWindow — kept for callers that pass a last timestamp. */
 export function visibleTimeWindow(
   lastColumnTime: number,
   intervalMs: number,
   bars = 64,
 ): { minTime: number; maxTime: number } {
-  const step = intervalMs > 0 ? intervalMs : BOOKMAP_FINE_MS;
+  const step = intervalMs > 0 ? intervalMs : BOOKMAP_HEAT_MS;
   const maxTime = lastColumnTime + step;
   return { minTime: maxTime - Math.max(8, bars) * step, maxTime };
 }

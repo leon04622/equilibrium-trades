@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  BOOKMAP_FINE_MS,
+  BOOKMAP_HEAT_MS,
   BOOKMAP_INTERVALS,
   alignBucket,
   clusterTradesByTime,
   coarsenSamples,
+  downsampleSamples,
   parseBookmapIntervalId,
   upsertFineSample,
-  visibleTimeWindow,
+  visibleHeatTimeWindow,
   type BookSample,
 } from "./bookmap-time";
 
@@ -43,19 +44,19 @@ describe("alignBucket", () => {
 });
 
 describe("upsertFineSample", () => {
-  it("replaces the live 15s bucket instead of appending", () => {
-    const a = upsertFineSample([], sample(1_000, 100));
-    const b = upsertFineSample(a, sample(8_000, 101));
+  it("replaces the live 500ms heat bucket instead of appending", () => {
+    const a = upsertFineSample([], sample(100, 100));
+    const b = upsertFineSample(a, sample(200, 101));
     expect(b).toHaveLength(1);
     expect(b[0].timestamp).toBe(0);
     expect(b[0].bids[0].price).toBe(100);
   });
 
-  it("appends when the 15s bucket rolls", () => {
-    const a = upsertFineSample([], sample(1_000, 100));
-    const b = upsertFineSample(a, sample(16_000, 102));
+  it("appends when the heat bucket rolls", () => {
+    const a = upsertFineSample([], sample(100, 100));
+    const b = upsertFineSample(a, sample(BOOKMAP_HEAT_MS + 10, 102));
     expect(b).toHaveLength(2);
-    expect(b[1].timestamp).toBe(BOOKMAP_FINE_MS);
+    expect(b[1].timestamp).toBe(BOOKMAP_HEAT_MS);
   });
 });
 
@@ -74,11 +75,29 @@ describe("coarsenSamples", () => {
   });
 });
 
-describe("visibleTimeWindow", () => {
-  it("right-aligns a 15s live column in a 64-bar window", () => {
-    const { minTime, maxTime } = visibleTimeWindow(15_000, 15_000, 64);
-    expect(maxTime - minTime).toBe(64 * 15_000);
-    expect(maxTime).toBe(30_000);
+describe("visibleHeatTimeWindow", () => {
+  it("keeps a rolling window so early samples sit on the live edge", () => {
+    const { minTime, maxTime } = visibleHeatTimeWindow([0, 500, 1000], 500, 10);
+    expect(maxTime).toBe(1500);
+    expect(minTime).toBe(1500 - 10 * 500);
+    expect(minTime).toBeLessThan(0);
+  });
+
+  it("does not stretch a few seconds of heat across the whole plot", () => {
+    const now = 80_000;
+    const times = Array.from({ length: 20 }, (_, i) => now - 19 * 500 + i * 500);
+    const { minTime, maxTime } = visibleHeatTimeWindow(times, 500, 240);
+    expect(maxTime - minTime).toBeGreaterThan(40_000);
+    expect(maxTime - minTime).toBeLessThanOrEqual(240 * 500);
+  });
+});
+
+describe("downsampleSamples", () => {
+  it("keeps the newest sample", () => {
+    const many = Array.from({ length: 50 }, (_, i) => sample(i * 500, 100 + i));
+    const out = downsampleSamples(many, 10);
+    expect(out).toHaveLength(10);
+    expect(out[9].bids[0].price).toBe(many[49].bids[0].price);
   });
 });
 

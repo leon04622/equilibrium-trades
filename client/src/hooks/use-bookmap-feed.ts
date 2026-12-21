@@ -10,11 +10,11 @@ import {
   type StickyPriceWindow,
 } from "@shared/heatmap-grid";
 import {
-  BOOKMAP_FINE_MS,
+  BOOKMAP_HEAT_MS,
   MAX_BOOKMAP_TRADES,
   bookmapIntervalMs,
-  coarsenSamples,
   clusterTradesByTime,
+  downsampleSamples,
   upsertFineSample,
   type BookSample,
   type BookmapIntervalId,
@@ -75,15 +75,14 @@ export function useBookmapFeed({
     }
 
     const intervalMs = bookmapIntervalMs(intervalIdRef.current);
-    const samples = samplesRef.current;
-    const coarse = coarsenSamples(samples, intervalMs);
-    const snaps: OrderBookSnapshot[] = coarse.map((s) => ({
+    const samples = downsampleSamples(samplesRef.current);
+    const snaps: OrderBookSnapshot[] = samples.map((s) => ({
       timestamp: s.timestamp,
       bids: s.bids,
       asks: s.asks,
     }));
     if (live) {
-      const liveBucket = Math.floor(live.timestamp / intervalMs) * intervalMs;
+      const liveBucket = Math.floor(live.timestamp / BOOKMAP_HEAT_MS) * BOOKMAP_HEAT_MS;
       const last = snaps[snaps.length - 1];
       const liveSnap = { ...live, timestamp: liveBucket };
       if (last && last.timestamp === liveBucket) snaps[snaps.length - 1] = liveSnap;
@@ -237,7 +236,7 @@ export function useBookmapFeed({
         bids: live.bids,
         asks: live.asks,
       });
-    }, Math.min(LIVE_TICK_MS, BOOKMAP_FINE_MS));
+    }, BOOKMAP_HEAT_MS);
 
     return () => {
       clearInterval(liveTick);

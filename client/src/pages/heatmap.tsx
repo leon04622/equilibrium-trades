@@ -55,7 +55,7 @@ function HeatmapContent() {
               </Badge>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Timeframe 15s–60m clusters heat and volume dots. Drag the price axis to zoom, drag heat to pan, scroll to zoom, double-click to reset.
+              Heat is live order-book depth (Bookmap-style). 15s–60m clusters volume dots only. Drag the price axis to zoom.
             </p>
           </div>
         </div>
