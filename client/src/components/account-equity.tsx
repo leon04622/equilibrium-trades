@@ -35,12 +35,9 @@ export function AccountEquity() {
   const maintenanceMargin = marginUsed * 0.03;
 
   const mongoTotal = userSync?.totalBalance ?? userSync?.hlBalance?.totalUsd ?? null;
-  const displayTrading =
-    unifiedAccountUsd > 0 ? unifiedAccountUsd : mongoTotal != null && mongoTotal > 0 ? mongoTotal : unifiedAccountUsd;
+  const displayTrading = unifiedAccountUsd;
   const displayTotal =
-    displayTotalUsd > 0
-      ? displayTotalUsd
-      : displayTrading + walletUsdcTotal;
+    displayTotalUsd > 0 ? displayTotalUsd : unifiedAccountUsd + walletUsdcTotal;
 
   const formatValue = (v: number) => {
     if (v === 0) return "$0.00";

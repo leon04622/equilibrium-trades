@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useTrading, type Position } from "@/lib/trading-context";
+import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
 import { cn } from "@/lib/utils";
 
 function formatUsd(v: number): string {
@@ -120,9 +121,19 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
     positions,
     unifiedAccountUsd,
     balance,
+    withdrawable,
+    accountValue,
     marginUsed,
+    spotUsdcAvailable,
     isLoadingAccount,
   } = useTrading();
+  const tradableUsd = tradableCollateralUsd({
+    balance,
+    withdrawable,
+    accountValue,
+    marginUsed,
+    spotUsdcAvailable,
+  });
 
   const stats = useMemo(() => {
     const open = positions.filter((p) => p.size > 0);
@@ -175,7 +186,7 @@ export function TradingPnlCards({ className }: TradingPnlCardsProps) {
 
       <PnlCard
         label="Perp available"
-        value={loading ? "…" : formatUsd(balance)}
+        value={loading ? "…" : formatUsd(tradableUsd)}
         sub={marginUsed > 0 ? `${formatUsd(marginUsed)} in margin` : "Free perp collateral"}
         tone="neutral"
       />

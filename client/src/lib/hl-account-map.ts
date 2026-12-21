@@ -88,23 +88,50 @@ export function mapClearinghouseAssetPositionsToDashboard(
     });
 }
 
+export type MarginBuyingPower = {
+  accountValue: number;
+  marginUsed: number;
+  balance: number;
+  withdrawable: number;
+};
+
+function usd(raw: string | undefined | null): number {
+  const n = parseFloat(raw || "0");
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** Parse venue margin fields into buying power. NaN / missing used-margin must not zero a live equity line. */
+export function readMarginBuyingPower(
+  accountState: Pick<AccountState, "marginSummary" | "crossMarginSummary" | "withdrawable"> | null,
+): MarginBuyingPower | null {
+  if (!accountState?.marginSummary && !accountState?.crossMarginSummary) return null;
+  const accValue = usd(accountState.marginSummary?.accountValue) || usd(accountState.crossMarginSummary?.accountValue);
+  const margUsed = usd(accountState.marginSummary?.totalMarginUsed);
+  const withdrawableVal = usd(accountState.withdrawable);
+  const free = Math.max(0, accValue - margUsed);
+  const available = Math.max(withdrawableVal, free);
+  return {
+    accountValue: accValue,
+    marginUsed: margUsed,
+    balance: available,
+    withdrawable: available,
+  };
+}
+
 export function applyMarginSummaryFromAccountState(
-  accountState: Pick<AccountState, "marginSummary" | "withdrawable"> | null,
+  accountState: Pick<AccountState, "marginSummary" | "crossMarginSummary" | "withdrawable"> | null,
   setters: {
     setAccountValue: (n: number) => void;
     setMarginUsed: (n: number) => void;
     setBalance: (n: number) => void;
     setWithdrawable: (n: number) => void;
   },
-): void {
-  if (!accountState?.marginSummary) return;
-  const accValue = parseFloat(accountState.marginSummary.accountValue || "0");
-  const margUsed = parseFloat(accountState.marginSummary.totalMarginUsed || "0");
-  const withdrawableVal = parseFloat(accountState.withdrawable || "0");
-  setters.setAccountValue(accValue);
-  setters.setMarginUsed(margUsed);
-  setters.setBalance(accValue - margUsed);
-  setters.setWithdrawable(
-    withdrawableVal > 0 ? withdrawableVal : Math.max(0, accValue - margUsed),
-  );
+): MarginBuyingPower | null {
+  const read = readMarginBuyingPower(accountState);
+  if (!read) return null;
+  setters.setAccountValue(read.accountValue);
+  setters.setMarginUsed(read.marginUsed);
+  setters.setBalance(read.balance);
+  setters.setWithdrawable(read.withdrawable);
+  return read;
 }
