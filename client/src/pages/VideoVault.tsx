@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { GraduationCap, Loader2, Lock, Play, Sparkles, X, Clock3, ShieldCheck, Film, SearchX } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,10 +18,18 @@ import { TIER_PRO } from "@/lib/subscription-pricing";
 import {
   VAULT_SECTION_META,
   inferAcademySection,
+  coerceTutorialVideoFromApi,
   parseVideosApiList,
   tutorialToPlayUrl,
 } from "@/lib/video-vault";
 import type { AcademySection, TutorialVideo } from "@shared/schema";
+import {
+  PLATFORM_WALKTHROUGH_CATEGORY,
+  PLATFORM_WALKTHROUGH_ID,
+  isPlatformWalkthroughId,
+  isPublicLessonMediaUrl,
+  platformWalkthroughApiVideo,
+} from "@shared/platform-walkthrough";
 import ReactPlayer from "react-player";
 import { StatePanel } from "@/components/state-panel";
 
@@ -69,15 +77,17 @@ function vaultHeadingForVideo(v: TutorialVideo): string {
 
 function sortVaultHeadings(headings: string[]): string[] {
   const unique = [...new Set(headings)];
+  const startHere = unique.filter((h) => h.toLowerCase() === PLATFORM_WALKTHROUGH_CATEGORY.toLowerCase());
+  const restHeadings = unique.filter((h) => h.toLowerCase() !== PLATFORM_WALKTHROUGH_CATEGORY.toLowerCase());
   const presetRank = (h: string) => {
     const i = PRESET_VAULT_LABELS.findIndex((p) => p.toLowerCase() === h.toLowerCase());
     return i >= 0 ? i : -1;
   };
-  const presets = unique.filter((h) => presetRank(h) >= 0).sort((a, b) => presetRank(a) - presetRank(b));
-  const rest = unique
+  const presets = restHeadings.filter((h) => presetRank(h) >= 0).sort((a, b) => presetRank(a) - presetRank(b));
+  const rest = restHeadings
     .filter((h) => presetRank(h) < 0)
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-  return [...presets, ...rest];
+  return [...startHere, ...presets, ...rest];
 }
 
 /** Same-origin uploaded vault files: path has no file extension, so react-player's file player is skipped; native video is more reliable. */
@@ -156,15 +166,15 @@ function PlayerFrame({ url, title }: { url: string; title: string }) {
               </a>
             </Button>
           </div>
-        ) : isUploadedVaultFileUrl(playUrl) ? (
+        ) : isUploadedVaultFileUrl(playUrl) || isPublicLessonMediaUrl(playUrl) ? (
           <video
             key={playUrl}
             className="absolute inset-0 h-full w-full bg-black object-contain"
             src={playUrl}
             controls
-            muted={isUploadedVaultFileUrl(playUrl)}
+            muted={false}
             playsInline
-            preload="auto"
+            preload="metadata"
             title={title}
             onError={() =>
               setLoadError(
@@ -238,6 +248,7 @@ export default function VideoVault() {
   const { isConnected, address } = useWallet();
   const { isPro, isLoading: subLoading, tier, isSyncError, refetch: refetchUserSync } = useSubscription();
   const [active, setActive] = useState<VaultItem | null>(null);
+  const location = useLocation();
 
   /** Same /api/videos list as Admin Command Center; guests can browse and play while PUBLIC_BROWSE is on. */
   const {
@@ -277,7 +288,13 @@ export default function VideoVault() {
     refetchOnWindowFocus: true,
   });
 
-  const items = useMemo(() => mapApiToVaultItems(apiVideos), [apiVideos]);
+  const items = useMemo(() => {
+    const hasWalkthrough = apiVideos.some((v) => isPlatformWalkthroughId(v.id));
+    const seeded = coerceTutorialVideoFromApi(platformWalkthroughApiVideo());
+    const list =
+      hasWalkthrough || !seeded ? apiVideos : [seeded, ...apiVideos];
+    return mapApiToVaultItems(list);
+  }, [apiVideos]);
 
   const vaultGroups = useMemo(() => {
     const map = new Map<string, VaultItem[]>();
@@ -290,11 +307,21 @@ export default function VideoVault() {
     return order.map((title) => ({
       title,
       description:
-        VAULT_SECTION_META.find((s) => s.label === title)?.description ??
-        "Lessons published under this category in Admin Command Center.",
+        title.toLowerCase() === PLATFORM_WALKTHROUGH_CATEGORY.toLowerCase()
+          ? "Free for everyone. No wallet or membership required."
+          : VAULT_SECTION_META.find((s) => s.label === title)?.description ??
+            "Lessons published under this category in Admin Command Center.",
       items: map.get(title)!,
     }));
   }, [items]);
+
+  useEffect(() => {
+    if (active) return;
+    const hash = location.hash.replace(/^#/, "");
+    if (hash !== PLATFORM_WALKTHROUGH_ID) return;
+    const item = items.find((it) => isPlatformWalkthroughId(it.id));
+    if (item) setActive(item);
+  }, [active, items, location.hash]);
 
   const accessChecking = isConnected && (subLoading || isPro === null);
   /** Pro (including master bypass) → no upgrade CTA; non‑Pro / logged‑out see inline upgrade in the player area. */
@@ -309,10 +336,10 @@ export default function VideoVault() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="bg-primary/90 text-primary-foreground">
                   <GraduationCap className="mr-1 h-3 w-3" />
-                  Members Vault
+                  Educational Vault
                 </Badge>
                 <Badge variant="outline" className="border-primary/20 bg-background/70">
-                  Premium playback
+                  Start with the platform walkthrough — free
                 </Badge>
                 {isPro === true && tier != null && (
                   <Badge variant="secondary" className="capitalize">
@@ -325,7 +352,8 @@ export default function VideoVault() {
                   A premium lesson library designed around the exact workflows your members are paying for.
                 </h1>
                 <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-                  Lessons appear here after they are published in Command Center. The vault stays empty until then.
+                  Watch how the platform works first — no wallet or membership needed. Extra academy lessons sit below
+                  when they are published in Command Center.
                 </p>
               </div>
             </div>
@@ -428,7 +456,7 @@ export default function VideoVault() {
             <StatePanel
               icon={<Film className="h-6 w-6" />}
               title="The vault is ready for its first lesson"
-              description="No videos are published yet. As soon as an admin adds lessons, they will appear here for members."
+              description="No extra academy lessons are published yet. The platform walkthrough still plays at the top of this page."
               contentClassName="min-h-[260px]"
             />
           ) : (

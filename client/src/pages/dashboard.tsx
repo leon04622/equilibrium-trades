@@ -26,6 +26,7 @@ import { PatternModal } from "@/components/pattern-modal";
 import { EducationalTip, tradingTips } from "@/components/educational-tip";
 import { LazyJournalView } from "@/components/journal-view.lazy";
 import { PoweredByHyperliquid } from "@/components/powered-by-hyperliquid";
+import { PlatformWalkthroughPlayer } from "@/components/platform-walkthrough-player";
 import { tradingPatterns } from "@/lib/patterns";
 import type { PatternDefinition } from "@shared/schema";
 
@@ -49,23 +50,6 @@ export default function Dashboard() {
 
   const beginnerPatterns = tradingPatterns.filter(p => p.difficulty === "beginner").slice(0, 4);
   const patternsDetectedToday = activePatterns.length || 0;
-  const premiumHighlights = [
-    {
-      icon: Zap,
-      title: "Live scanner workflow",
-      body: "Scan markets, validate structure, and move straight into execution without changing tools.",
-    },
-    {
-      icon: Shield,
-      title: "Built for discipline",
-      body: "Journal, education, and structured setups reinforce consistency instead of impulse trading.",
-    },
-    {
-      icon: GraduationCap,
-      title: "Education with context",
-      body: "Patterns, SMA methodology, and vault lessons are tied directly to the way the platform is used.",
-    },
-  ];
 
   return (
     <div className="p-6 space-y-6">
@@ -73,8 +57,8 @@ export default function Dashboard() {
         <CardContent className="relative p-6 md:p-8">
           <div className="absolute right-0 top-0 h-40 w-40 rounded-full bg-primary/10 blur-3xl" aria-hidden />
           <div className="absolute bottom-0 left-0 h-24 w-24 rounded-full bg-primary/10 blur-2xl" aria-hidden />
-          <div className="relative grid grid-cols-1 gap-8 xl:grid-cols-[1.35fr_0.9fr]">
-            <div className="space-y-5">
+          <div className="relative grid grid-cols-1 gap-8 xl:grid-cols-[1.15fr_1fr]">
+            <div className="order-2 space-y-5 xl:order-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="bg-primary/90 text-primary-foreground">
                   <Sparkles className="mr-1 h-3 w-3" />
@@ -126,19 +110,8 @@ export default function Dashboard() {
                 <PoweredByHyperliquid className="sm:ml-1" />
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1">
-              {premiumHighlights.map(({ icon: Icon, title, body }) => (
-                <div
-                  key={title}
-                  className="rounded-2xl border border-border/70 bg-background/80 p-4 shadow-sm backdrop-blur"
-                >
-                  <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <h2 className="text-sm font-semibold">{title}</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">{body}</p>
-                </div>
-              ))}
+            <div className="order-1 xl:order-2">
+              <PlatformWalkthroughPlayer />
             </div>
           </div>
         </CardContent>
