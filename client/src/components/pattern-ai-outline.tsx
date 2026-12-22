@@ -10,8 +10,8 @@ import {
 } from "@/lib/pattern-outline-from-candles";
 
 const LIVE_STROKE = "rgba(34, 211, 238, 0.94)";
-/** Taken-trade geometry stays until flatten — quieter than any forming scan. */
-const TRADE_STROKE = "rgba(250, 204, 21, 0.28)";
+/** Taken-trade geometry stays until flatten — quieter than the forming scan, still readable. */
+const TRADE_STROKE = "rgba(250, 204, 21, 0.78)";
 
 function toPx(
   chart: IChartApi,
@@ -123,8 +123,8 @@ export function PatternAiOutline({
     const list = candles ?? [];
     const nodes: ReactNode[] = [];
 
-    const quiet = dimmed || tone === "trade";
-    const skipLevels = quiet || hideLevels;
+    const quiet = dimmed && tone !== "trade";
+    const skipLevels = hideLevels || quiet;
     sketch.lines.forEach((line, i) => {
       // Other patterns keep their rails, but their projected trades must not
       // put a second stop under the coil of the currently selected flag.
@@ -180,7 +180,10 @@ export function PatternAiOutline({
 
     const w = chart.timeScale().width();
     const labelX = Math.min(w, (paneRef.current?.clientWidth || w) - orderGutter) - 8;
-    const levels = (skipLevels ? [] : sketch.levels ?? []).flatMap((lvl) => {
+    const rawLevels = skipLevels
+      ? []
+      : (sketch.levels ?? []).filter((lvl) => tone !== "trade" || lvl.role === "tp" || lvl.role === "sl");
+    const levels = rawLevels.flatMap((lvl) => {
       const y = series.priceToCoordinate(lvl.price);
       return y == null || !Number.isFinite(y) ? [] : [{ lvl, y }];
     }).sort((a, b) => a.y - b.y);
@@ -253,7 +256,7 @@ export function PatternAiOutline({
     <svg
       className={cn(
         "absolute inset-0 z-[35] overflow-visible pointer-events-none",
-        tone === "trade" && "opacity-[0.42]",
+        tone === "trade" && "opacity-[0.88]",
         dimmed && tone !== "trade" && "opacity-50",
       )}
       width="100%"
