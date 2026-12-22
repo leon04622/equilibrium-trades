@@ -14,37 +14,18 @@ import { useTheme } from "@/lib/theme";
 import { useToast } from "@/hooks/use-toast";
 import { useWallet } from "@/lib/wallet-context";
 import { cn } from "@/lib/utils";
-
-interface NotificationSettings {
-  patternAlerts: boolean;
-  smaAlerts: boolean;
-  tradeAlerts: boolean;
-  eduAlerts: boolean;
-}
+import {
+  ensureBrowserNotificationPermission,
+  loadNotificationSettings,
+  saveNotificationSettings,
+  type NotificationSettings,
+} from "@/lib/app-notifications";
 
 interface SecuritySettings {
   sessionTimeout: string;
 }
 
-const NOTIFICATION_STORAGE_KEY = "equilibrium_notifications";
 const SECURITY_STORAGE_KEY = "equilibrium_security";
-
-function loadNotificationSettings(): NotificationSettings {
-  try {
-    const stored = localStorage.getItem(NOTIFICATION_STORAGE_KEY);
-    if (stored) {
-      return JSON.parse(stored);
-    }
-  } catch (e) {
-    console.error("Failed to load notification settings:", e);
-  }
-  return {
-    patternAlerts: true,
-    smaAlerts: true,
-    tradeAlerts: true,
-    eduAlerts: false,
-  };
-}
 
 function loadSecuritySettings(): SecuritySettings {
   try {
@@ -67,14 +48,36 @@ export default function Settings() {
   
   const [notifications, setNotifications] = useState<NotificationSettings>(loadNotificationSettings);
   const [security, setSecurity] = useState<SecuritySettings>(loadSecuritySettings);
+  const [telegramConfigured, setTelegramConfigured] = useState<boolean | null>(null);
+  const [browserPermission, setBrowserPermission] = useState<string>(() => {
+    try {
+      if (typeof window !== "undefined" && "Notification" in window) return Notification.permission;
+    } catch {
+      /* ignore */
+    }
+    return "unsupported";
+  });
 
   useEffect(() => {
-    try {
-      localStorage.setItem(NOTIFICATION_STORAGE_KEY, JSON.stringify(notifications));
-    } catch (e) {
-      console.error("Failed to save notification settings:", e);
-    }
+    saveNotificationSettings(notifications);
   }, [notifications]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/notifications/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { telegramConfigured?: boolean } | null) => {
+        if (!cancelled && data && typeof data.telegramConfigured === "boolean") {
+          setTelegramConfigured(data.telegramConfigured);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTelegramConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -86,6 +89,9 @@ export default function Settings() {
 
   const handleNotificationChange = (key: keyof NotificationSettings, value: boolean) => {
     setNotifications(prev => ({ ...prev, [key]: value }));
+    if (value) {
+      void ensureBrowserNotificationPermission().then((p) => setBrowserPermission(p));
+    }
     toast({
       title: "Settings updated",
       description: `${key.replace(/([A-Z])/g, ' $1').trim()} ${value ? 'enabled' : 'disabled'}`,
@@ -236,15 +242,23 @@ export default function Settings() {
                 <Info className="h-4 w-4 text-muted-foreground cursor-help" />
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                <p>These settings control in-app notifications. Browser notifications require additional permission.</p>
+                <p>These switches control in-app toasts. Turning one on also asks the browser for desktop notifications if it supports them.</p>
               </TooltipContent>
             </Tooltip>
           </CardTitle>
           <CardDescription>
-            Configure how you receive alerts and updates
+            Pattern, SMA, trade, and education alerts. In-app toasts always apply; desktop alerts need browser permission.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground" data-testid="text-notification-status">
+            Desktop: {browserPermission}
+            {telegramConfigured == null
+              ? ""
+              : telegramConfigured
+                ? " · Support Telegram: connected"
+                : " · Support Telegram: not configured on this server"}
+          </p>
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">

@@ -3,6 +3,7 @@
  * Geometry is independent of history availability; the Binance 21/200 SMA ranks it.
  */
 import pLimit from "p-limit";
+import { notifyTelegramApexHighProbability } from "./telegram-notify";
 import { getSpotAtIndexDisplayMap, type HyperliquidCandle } from "./hyperliquid";
 import {
   GLOBAL_SCANNER_BATCH_SIZE,
@@ -533,6 +534,9 @@ export async function scanForEducationalPatterns(
   }
 
   flat.sort((a, b) => b.detectedAt.getTime() - a.detectedAt.getTime());
+  for (const s of flat) {
+    void notifyTelegramApexHighProbability(s);
+  }
   const durationMs = Date.now() - startedAt;
   return {
     patterns: flat,

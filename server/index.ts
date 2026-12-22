@@ -13,6 +13,7 @@ import { WebhookHandlers } from './webhookHandlers';
 import { getDatabaseStatus, ensurePostgresCoreTables, pingPostgres } from './db';
 import { getMongoVaultHealth, pingMongoVault, resolveMongoVaultUri } from "./mongo-vault";
 import { getPublicAppBaseUrl } from "./public-url";
+import { isTelegramConfigured } from "./telegram-notify";
 
 initServerSentry();
 
@@ -258,6 +259,7 @@ async function initStripe() {
               : undefined,
       },
       checks,
+      telegram: { configured: isTelegramConfigured() },
     });
   });
 

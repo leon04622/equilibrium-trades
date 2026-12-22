@@ -35,6 +35,8 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useTradeHandshake } from "@/components/trade-handshake-context";
 import { saveTradeToJournal, syncDemoJournal } from "@/lib/trade-journal-client";
+import { demoJournalEvents } from "@/lib/demo-journal-sync";
+import { pushAppAlert } from "@/lib/app-notifications";
 import { calcTpslPnlUsd, describeTpslPnlUsd } from "@/lib/tpsl-pnl";
 import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
 import { sizeFromTradablePercent } from "@/lib/order-size";
@@ -159,6 +161,14 @@ export function OrderEntry({
     if (next.positions.length !== before.positions.length || next.closed.length !== before.closed.length) {
       saveDemoAccount(next);
       setDemoAccount(next);
+      const { closes } = demoJournalEvents(before, next);
+      for (const closed of closes) {
+        pushAppAlert({
+          kind: "trade",
+          title: "Demo stop or target hit",
+          description: `${closed.coin} ${closed.side} closed @ ${closed.exit.toLocaleString()}`,
+        });
+      }
       void syncDemoJournal({
         before,
         after: next,

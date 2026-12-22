@@ -1025,6 +1025,11 @@ export async function registerRoutes(
     })();
   }, 5000);
 
+  app.get("/api/notifications/status", async (_req: Request, res: Response) => {
+    const { isTelegramConfigured } = await import("./telegram-notify");
+    res.json({ telegramConfigured: isTelegramConfigured() });
+  });
+
   /** Command Center access only (fortress list). Subscription tier for the wallet always comes from `GET /api/user/sync`. */
   app.get("/api/wallet/is-admin", async (req: Request, res: Response) => {
     const walletAddress = req.headers["x-wallet-address"] as string | undefined;
@@ -2768,6 +2773,8 @@ export async function registerRoutes(
       const message = await storage.createMessage(validated.data);
       const { emitSupportMessage } = await import("./support-events");
       emitSupportMessage(message);
+      const { notifyTelegramFromSupportMessage } = await import("./telegram-notify");
+      notifyTelegramFromSupportMessage(message);
       res.json(message);
     } catch (error: unknown) {
       console.error("Error creating message:", error);
@@ -2867,6 +2874,8 @@ export async function registerRoutes(
       const message = await storage.createMessage(validated.data);
       const { emitSupportMessage } = await import("./support-events");
       emitSupportMessage(message);
+      const { notifyTelegramFromSupportMessage } = await import("./telegram-notify");
+      notifyTelegramFromSupportMessage(message);
 
       res.json(message);
     } catch (error: unknown) {

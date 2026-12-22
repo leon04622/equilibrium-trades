@@ -12,6 +12,7 @@ import {
 } from "./master-admin";
 import { pushAdminLog } from "./admin-log-bus";
 import { emitSupportMessage } from "./support-events";
+import { notifyTelegramFromSupportMessage } from "./telegram-notify";
 import { deleteVaultVideoById, listAllVaultVideos, upsertVaultVideo, vaultVideoDocToApi } from "./video-service";
 import { deleteLocalUploadedVideoByObjectPath } from "./local-upload-routes";
 import { storage } from "./storage";
@@ -915,6 +916,7 @@ function createHandle(db: Db): MongoVaultHandle {
 
         const message = await insertSupportTicket(tickets, validated.data);
         emitSupportMessage(message);
+        notifyTelegramFromSupportMessage(message);
         res.json(message);
       } catch (error) {
         console.error("[mongo-vault] support/send:", error);
@@ -960,6 +962,7 @@ function createHandle(db: Db): MongoVaultHandle {
         }
         const message = await insertSupportTicket(tickets, validated.data);
         emitSupportMessage(message);
+        notifyTelegramFromSupportMessage(message);
         res.json(message);
       } catch (error) {
         console.error("[mongo-vault] POST /api/support/messages:", error);

@@ -38,6 +38,7 @@ import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { PremiumFeatureLock } from "@/components/premium-feature-lock";
+import { isAlertEnabled, pushAppAlert } from "@/lib/app-notifications";
 import { UI_FONT } from "@/lib/ui-font";
 import { loadCachedCandles, saveCachedCandles } from "@/lib/chart-candle-storage";
 import { chartCandlePollMs } from "@/lib/chart-candle-poll";
@@ -436,6 +437,8 @@ function PatternChartComponent({
   const [lastK, setLastK] = useState<number | null>(null);
   const [lastD, setLastD] = useState<number | null>(null);
   const [smaStatus, setSmaStatus] = useState<{ sma21: number; sma200: number; isBullish: boolean } | null>(null);
+  const lastPatternAlertIdRef = useRef<string | null>(null);
+  const lastSmaBullishRef = useRef<boolean | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
   const [lastRenderedDataKey, setLastRenderedDataKey] = useState<string>("");
   const [noDataRetryCounts, setNoDataRetryCounts] = useState<Record<string, number>>({});
@@ -751,6 +754,51 @@ function PatternChartComponent({
 
   // Only an explicit selection should override the trend-first default after a refresh.
   const activeSignal = tfPatternSignals.find((s) => s.id === selectedSignalId) ?? tfPatternSignals[0] ?? null;
+
+  useEffect(() => {
+    lastPatternAlertIdRef.current = null;
+    lastSmaBullishRef.current = null;
+  }, [coin, interval]);
+
+  useEffect(() => {
+    if (!smaStatus) return;
+    const prev = lastSmaBullishRef.current;
+    lastSmaBullishRef.current = smaStatus.isBullish;
+    if (prev == null || prev === smaStatus.isBullish) return;
+    pushAppAlert({
+      kind: "sma",
+      title: smaStatus.isBullish ? "21 SMA crossed above 200" : "21 SMA crossed below 200",
+      description: `${coin} ${interval} · ${smaStatus.isBullish ? "bullish" : "bearish"} bias`,
+    });
+  }, [smaStatus, coin, interval]);
+
+  useEffect(() => {
+    if (!activeSignal?.id) return;
+    if (lastPatternAlertIdRef.current === activeSignal.id) return;
+    const first = lastPatternAlertIdRef.current == null;
+    lastPatternAlertIdRef.current = activeSignal.id;
+    if (first) return;
+    const levels = activeSignal.sketch?.levels ?? [];
+    const tp = levels.find((l) => l.role === "tp")?.price;
+    const sl = levels.find((l) => l.role === "sl")?.price;
+    const idea =
+      tp != null && sl != null
+        ? `TP ${formatPatternPrice(tp)} · SL ${formatPatternPrice(sl)}`
+        : activeSignal.educationalNote?.slice(0, 120);
+    if (isAlertEnabled("pattern")) {
+      pushAppAlert({
+        kind: "pattern",
+        title: activeSignal.patternName,
+        description: `${activeSignal.coin} ${activeSignal.timeframe}${idea ? ` · ${idea}` : ""}`,
+      });
+    } else if (isAlertEnabled("trade") && idea) {
+      pushAppAlert({
+        kind: "trade",
+        title: `Setup · ${activeSignal.patternName}`,
+        description: `${activeSignal.coin} ${activeSignal.timeframe} · ${idea}`,
+      });
+    }
+  }, [activeSignal]);
 
   useEffect(() => {
     const chart = mainChartRef.current;
