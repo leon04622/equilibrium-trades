@@ -155,6 +155,7 @@ export async function insertTradeJournalEntry(input: {
   takeProfit?: number | null;
   leverage?: number;
   patternStatusAtEntry?: string | null;
+  notes?: string | null;
   openedAt?: Date;
 }): Promise<TradeJournalEntry> {
   const wallet = input.walletAddress.toLowerCase();
@@ -181,7 +182,7 @@ export async function insertTradeJournalEntry(input: {
     stopLoss: input.stopLoss ?? null,
     takeProfit: input.takeProfit ?? null,
     leverage: input.leverage ?? 1,
-    notes: "",
+    notes: String(input.notes ?? "").slice(0, 4000),
     patternStatusAtEntry: pattern,
     entryGrade,
     negativeRR,

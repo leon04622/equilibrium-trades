@@ -581,6 +581,7 @@ export const tradeJournalCreateBodySchema = z.object({
   takeProfit: z.coerce.number().positive().optional().nullable(),
   leverage: z.coerce.number().min(1).optional().default(1),
   patternStatusAtEntry: z.enum(["forming", "developed", "breakout_watch"]).nullable().optional(),
+  notes: z.string().max(4000).optional(),
   openedAt: z.string().optional(),
 });
 
