@@ -23,7 +23,8 @@ test.describe("public pages", () => {
 
   test("learn page loads (public funnel)", async ({ page }) => {
     await page.goto("/learn");
-    await expect(page.getByRole("heading", { name: /Learn Trading/i, level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Courses/i, level: 1 })).toBeVisible();
+    await expect(page.getByTestId("course-featured-walkthrough")).toBeVisible();
   });
 
   test("/subscribe alias shows pricing shell", async ({ page }) => {
