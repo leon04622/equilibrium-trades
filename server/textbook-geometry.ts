@@ -14,15 +14,15 @@ type Fit = { sketch: PatternSketch; entry: number; stopLoss: number; takeProfit:
 // Look back far enough to include the pool *before* the whole consolidation.
 // Limits are in candles, minimum impulse in percent of the origin price.
 const WINDOWS: Record<string, { lookback: number; pole: number; coil: number; minCoil: number; minPct: number }> = {
-  "1m":  { lookback: 400, pole: 96, coil: 280, minCoil: 12, minPct: 0.12 },
-  "3m":  { lookback: 400, pole: 80, coil: 300, minCoil: 12, minPct: 0.14 },
-  "5m":  { lookback: 400, pole: 72, coil: 280, minCoil: 12, minPct: 0.18 },
-  "15m": { lookback: 320, pole: 64, coil: 200, minCoil: 10, minPct: 0.20 },
-  "30m": { lookback: 280, pole: 56, coil: 160, minCoil: 10, minPct: 0.24 },
-  "1h":  { lookback: 240, pole: 48, coil: 130, minCoil: 7,  minPct: 0.24 },
-  "2h":  { lookback: 220, pole: 44, coil: 120, minCoil: 7,  minPct: 0.28 },
-  "4h":  { lookback: 200, pole: 40, coil: 100, minCoil: 6,  minPct: 0.32 },
-  "1d":  { lookback: 180, pole: 36, coil: 80,  minCoil: 6,  minPct: 0.40 },
+  "1m":  { lookback: 400, pole: 96, coil: 280, minCoil: 4, minPct: 0.12 },
+  "3m":  { lookback: 400, pole: 80, coil: 300, minCoil: 4, minPct: 0.14 },
+  "5m":  { lookback: 400, pole: 72, coil: 280, minCoil: 4, minPct: 0.18 },
+  "15m": { lookback: 320, pole: 64, coil: 200, minCoil: 4, minPct: 0.20 },
+  "30m": { lookback: 280, pole: 56, coil: 160, minCoil: 4, minPct: 0.24 },
+  "1h":  { lookback: 240, pole: 48, coil: 130, minCoil: 4, minPct: 0.24 },
+  "2h":  { lookback: 220, pole: 44, coil: 120, minCoil: 4, minPct: 0.28 },
+  "4h":  { lookback: 200, pole: 40, coil: 100, minCoil: 4, minPct: 0.32 },
+  "1d":  { lookback: 180, pole: 36, coil: 80,  minCoil: 4, minPct: 0.40 },
 };
 
 export function supportsReversals(tf: string): boolean {
@@ -81,6 +81,23 @@ function fitFlag(
     if (peak <= high[end - 1]! || peak < high[end + 1]! || peak < high[end + 2]!) continue;
     const floor = Math.min(...low.slice(end + 1, live ? -1 : undefined));
     const ceiling = Math.max(...high.slice(end + 1, -2));
+    // One vertical impulse candle plus a shallow coil is a forming flag.
+    // The grind checks below assume a multi-bar pole and skip this geometry.
+    const impulseRange = peak - low[end]!;
+    const impulseOrigin = Math.min(low[end]!, low[end - 1]!);
+    const impulseHeight = peak - impulseOrigin;
+    if (
+      impulseRange >= minHeight &&
+      impulseRange >= impulseHeight * 0.5 &&
+      peak - floor <= impulseHeight * 0.65 &&
+      ceiling - floor <= impulseHeight * 0.7 &&
+      ceiling - peak <= impulseHeight * 0.23
+    ) {
+      const geometry = flagGeometry(candles.slice(end - 1, end + 1), candles.slice(end + 1), bullish, {
+        tick, live, minCoil: limits.minCoil,
+      });
+      if (geometry) found.push({ ...geometry, confidence: inner ? 66 : 74, poleEnd: end, height: impulseHeight });
+    }
     let minLow = low[end]!;
     let minClose = close[end]!;
     let drawdown = 0;
@@ -358,6 +375,10 @@ export function detectTextbookPatterns(
   const pivots = buildZigZag(slice);
   const latest = slice.at(-1)!;
   const currentPrice = Number(latest.c);
+  const typicalBar = medianRange(slice.slice(0, -1).length >= 16 ? slice.slice(0, -1) : slice);
+  const lastImpulseDir = Number(latest.c) - Number(latest.o);
+  const lastIsImpulse = Math.abs(Number(latest.h) - Number(latest.l)) >= typicalBar * 2.5
+    && Math.abs(lastImpulseDir) >= typicalBar * 1.5;
   const intervalSec = parseInt(timeframe, 10) * (timeframe.endsWith("m") ? 60 : timeframe.endsWith("h") ? 3600 : 86400);
   const closed = (candleUnixSec(latest) + intervalSec) * 1000 <= nowMs ? latest : slice.at(-2)!;
   const out: DetectedPattern[] = [];
@@ -382,6 +403,7 @@ export function detectTextbookPatterns(
   // often have fewer swings than a scanner tuned for reversals will return.
   for (const bullish of [true, false]) {
     const name = bullish ? "bull_flag" : "bear_flag";
+    if (lastIsImpulse && (lastImpulseDir > 0) !== bullish) continue;
     const flags = fitFlag(slice, bullish, timeframe, tick, closed !== latest);
     for (const primary of flags) {
       add(name, primary);
@@ -411,7 +433,24 @@ export function detectTextbookPatterns(
     add("double_top", fitDouble(slice, pivots, true, tick));
     add("double_bottom", fitDouble(slice, pivots, false, tick));
   }
-  return out;
+  return dropCoilAfterPole(out);
+}
+
+/** The coil after a pole is the flag/pennant, not a wedge or triangle with a
+ * pattern-height target. Those sketches steal the overlay on 1m. */
+function dropCoilAfterPole(patterns: DetectedPattern[]): DetectedPattern[] {
+  const flags = patterns.filter((p) => p.name === "bull_flag" || p.name === "bear_flag");
+  if (!flags.length) return patterns;
+  return patterns.filter((p) => {
+    if (!/wedge|triangle/.test(p.name)) return true;
+    const start = p.sketch?.lines[0]?.a.time;
+    if (start == null) return true;
+    return !flags.some((flag) => {
+      const pole = flag.sketch?.lines.find((line) => line.role === "pole");
+      if (!pole) return false;
+      return start >= pole.b.time;
+    });
+  });
 }
 
 /** Secondary detectors may improve confidence, never supply unverified lines,
