@@ -87,6 +87,7 @@ import {
   getMasterAdminWallet,
 } from "./admin-equilibrium-auth";
 import { SCAN_ALL_TIMEFRAMES } from "@shared/scan-timeframes";
+import { platformWalkthroughApiVideo } from "@shared/platform-walkthrough";
 import { isFortressSovereignAddress } from "./fortress-admin";
 import { isMasterBypassWalletAddress } from "./master-bypass-wallets";
 import {
@@ -1897,11 +1898,17 @@ export async function registerRoutes(
     }
   });
 
-  // Tutorial Videos API — Pro-only catalog for subscribed wallets.
+  // Tutorial Videos API — catalog is public when PUBLIC_BROWSE is on.
+  // The platform walkthrough is always first and always returned (no wallet / Pro gate).
   app.get("/api/videos", async (req: Request, res: Response) => {
     try {
-      if (!(await requirePaidFeatureAccess(req, res))) {
-        return;
+      const walkthrough = platformWalkthroughApiVideo();
+      if (process.env.PUBLIC_BROWSE === "false") {
+        const wallet = resolveWalletAddressFromRequest(req)?.trim().toLowerCase();
+        if (!wallet || !(await hasPaidFeatureAccess(wallet))) {
+          res.json([walkthrough]);
+          return;
+        }
       }
       const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim() || req.protocol;
       const host = req.get("host");
@@ -1910,6 +1917,7 @@ export async function registerRoutes(
       const vaultDb = getVaultDb();
       const mongoVideos = vaultDb ? await listAllVaultVideos(vaultDb, origin) : [];
       const merged = dedupeVaultVideos([
+        walkthrough,
         ...pgVideos,
         ...mongoVideos.map((row) => row as Record<string, unknown>),
       ]);
