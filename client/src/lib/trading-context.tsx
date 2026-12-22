@@ -306,6 +306,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
   const wsSubsRef = useRef<Array<{ unsubscribe: () => Promise<void> }>>([]);
   const userEventsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHlBalanceSnapRef = useRef<string>("");
+  const prevLivePositionsRef = useRef<Position[] | null>(null);
   const spotUsdcRef = useRef(0);
   useEffect(() => {
     spotUsdcRef.current = spotUsdcTotal;
@@ -486,6 +487,22 @@ export function TradingProvider({ children }: { children: ReactNode }) {
         liquidationPrice: pos.liquidationPrice,
         openedAt: new Date(),
       }));
+      const prevLive = prevLivePositionsRef.current;
+      prevLivePositionsRef.current = convertedPositions;
+      if (prevLive) {
+        for (const p of prevLive) {
+          const still = convertedPositions.some((n) => n.coin === p.coin && n.side === p.side && n.size > 0);
+          if (!still) {
+            void import("@/lib/app-notifications").then(({ pushAppAlert }) => {
+              pushAppAlert({
+                kind: "trade",
+                title: `${p.coin} ${p.side} closed`,
+                description: "Position is no longer on Hyperliquid (fill, stop, or take profit).",
+              });
+            });
+          }
+        }
+      }
       setPositions(convertedPositions);
       console.log("[positions] fetched from API:", convertedPositions.map(p => ({ coin: p.coin, side: p.side, size: p.size, entryPrice: p.entryPrice, pnl: p.unrealizedPnl })));
 
@@ -530,6 +547,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
     if (walletConnected && walletAddress) {
       refreshAccount();
     } else {
+      prevLivePositionsRef.current = null;
       setPositions([]);
       setOpenOrders([]);
       setHlFrontendOpenOrdersRaw(null);

@@ -1,7 +1,8 @@
 import { Lightbulb, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { pushAppAlert } from "@/lib/app-notifications";
 
 interface EducationalTipProps {
   tips: string[];
@@ -10,6 +11,12 @@ interface EducationalTipProps {
 export function EducationalTip({ tips }: EducationalTipProps) {
   const [currentTip, setCurrentTip] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+
+  const firstTip = tips[0]?.trim() ?? "";
+  useEffect(() => {
+    if (!firstTip) return;
+    pushAppAlert({ kind: "edu", title: "Trading tip", description: firstTip });
+  }, [firstTip]);
 
   if (dismissed || tips.length === 0) return null;
 

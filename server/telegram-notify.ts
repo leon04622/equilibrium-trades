@@ -16,6 +16,20 @@ export function isTelegramConfigured(): boolean {
   return !!(process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim());
 }
 
+/** User support messages → admin Telegram when env is set. Admin replies stay in-app. */
+export function notifyTelegramFromSupportMessage(message: {
+  senderType?: string | null;
+  walletAddress?: string | null;
+  senderWallet?: string | null;
+  message?: string | null;
+}): void {
+  if (message.senderType === "admin") return;
+  const text = message.message?.trim();
+  if (!text) return;
+  const wallet = message.walletAddress || message.senderWallet || "unknown";
+  void notifyTelegramUserSupportMessage(wallet, text);
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
