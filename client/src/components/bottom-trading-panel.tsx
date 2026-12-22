@@ -16,7 +16,8 @@ import type { SharePositionSnapshot } from "@/lib/share-position-types";
 import type { Position } from "@/lib/trading-context";
 import { selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
 import { useDemoAccountState } from "@/lib/use-demo-chart-overlay";
-import { flattenDemoTrade, setDemoTpsl } from "@/lib/demo-trading-store";
+import { flattenDemoTrade, loadDemoAccount, setDemoTpsl } from "@/lib/demo-trading-store";
+import { syncDemoJournal } from "@/lib/trade-journal-client";
 import { sameMarketCoin } from "@/lib/utils";
 import { SizePercentBar } from "@/components/size-percent-bar";
 import { getCoinSzDecimals, roundSizeToSzDecimals } from "@/lib/hyperliquid-client";
@@ -168,11 +169,17 @@ export function BottomTradingPanel({ coin, currentPrice = 0, onCoinChange }: Bot
     setClosingPositionId(pos.id);
     if (pos.isDemo) {
       const mark = demoMarks[pos.coin] || pos.markPrice || pos.entryPrice;
+      const beforeDemo = loadDemoAccount();
       const result = flattenDemoTrade(pos.id, mark, closeSize);
       setClosingPositionId(null);
       setCloseDialog(null);
       if (result.ok) {
         const closedAll = closeSize + 1e-12 >= pos.size;
+        void syncDemoJournal({
+          before: beforeDemo,
+          after: result.account,
+          pairLabel: `${pos.coin}/USDT`,
+        });
         toast({
           title: closedAll ? "Demo position closed" : "Demo position reduced",
           description: `${closeSize} ${pos.coin} ${pos.side} at market · paper only`,

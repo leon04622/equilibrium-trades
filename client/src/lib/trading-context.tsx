@@ -32,6 +32,7 @@ import {
 import { getArbitrumEthBalance } from "./arbitrum-gas";
 import { getArbitrumUsdcBalances } from "./arbitrum-usdc";
 import { queryClient } from "./queryClient";
+import { closeOpenJournalTrade } from "@/lib/trade-journal-client";
 import { SubscriptionClient, WebSocketTransport } from "@nktkas/hyperliquid";
 
 export interface Position {
@@ -818,18 +819,12 @@ export function TradingProvider({ children }: { children: ReactNode }) {
 
       try {
         const walletAddress = await signer.getAddress();
-        await fetch("/api/trade-journal/close-open", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-wallet-address": walletAddress,
-          },
-          body: JSON.stringify({
-            coin: position.coin,
-            side: position.side,
-            exitPrice,
-            realizedPnl: position.unrealizedPnl,
-          }),
+        await closeOpenJournalTrade({
+          walletAddress,
+          coin: position.coin,
+          side: position.side,
+          exitPrice,
+          realizedPnl: position.unrealizedPnl,
         });
       } catch (journalCloseErr) {
         console.warn("[trade-journal] close-open:", journalCloseErr);

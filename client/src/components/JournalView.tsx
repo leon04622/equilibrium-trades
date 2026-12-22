@@ -1,9 +1,13 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookMarked, Loader2, NotebookPen } from "lucide-react";
-import type { TradeJournalEntry, TradeJournalStats } from "@shared/schema";
 import { useWallet } from "@/lib/wallet-context";
+import {
+  GUEST_JOURNAL_WALLET,
+  JOURNAL_CHANGED_EVENT,
+} from "@/lib/trade-journal-client";
+import type { TradeJournalEntry, TradeJournalStats } from "@shared/schema";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -50,78 +54,101 @@ function fmtPrice(n: number | null) {
   return n.toFixed(4);
 }
 
+function isDemoJournalRow(row: TradeJournalEntry): boolean {
+  return row.walletAddress === GUEST_JOURNAL_WALLET || /^\s*demo\b/i.test(row.notes ?? "");
+}
+
+function statsFromEntries(entries: TradeJournalEntry[], storageBackend: TradeJournalStats["storageBackend"]): TradeJournalStats {
+  const closed = entries.filter((e) => e.status === "closed" && e.realizedPnl != null);
+  const openTradesCount = entries.filter((e) => e.status === "open").length;
+  if (closed.length === 0) {
+    return {
+      winRatePercent: null,
+      avgRewardRisk: null,
+      totalProfitLoss: null,
+      closedTradesCount: 0,
+      openTradesCount,
+      storageBackend,
+    };
+  }
+  const wins = closed.filter((e) => (e.realizedPnl ?? 0) > 0).length;
+  const rrVals = closed
+    .map((e) => e.rewardRiskRatio)
+    .filter((x): x is number => x != null && Number.isFinite(x));
+  return {
+    winRatePercent: (wins / closed.length) * 100,
+    avgRewardRisk: rrVals.length > 0 ? rrVals.reduce((a, b) => a + b, 0) / rrVals.length : null,
+    totalProfitLoss: closed.reduce((s, e) => s + (e.realizedPnl ?? 0), 0),
+    closedTradesCount: closed.length,
+    openTradesCount,
+    storageBackend,
+  };
+}
+
 type JournalViewProps = {
   variant?: "page" | "embedded";
 };
 
 export function JournalView({ variant = "page" }: JournalViewProps) {
-  const { address: walletAddress, isConnected } = useWallet();
+  const { address: walletAddress } = useWallet();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
-
-  const headers = useMemo(() => {
-    const h: Record<string, string> = {};
-    if (walletAddress) h["x-wallet-address"] = walletAddress;
-    return h;
-  }, [walletAddress]);
+  const liveWallet = walletAddress?.trim().toLowerCase() || null;
 
   const journalConfigQuery = useQuery({
     queryKey: ["trade-journal-config"],
     queryFn: async () => {
       try {
-        return await fetchJson<{ persistedToVault: boolean }>("/api/trade-journal/config");
+        return await fetchJson<{ persistedToVault: boolean; storageBackend?: TradeJournalStats["storageBackend"] }>(
+          "/api/trade-journal/config",
+        );
       } catch {
-        return { persistedToVault: false as boolean };
+        return { persistedToVault: false as boolean, storageBackend: "memory" as const };
       }
     },
-    enabled: !!walletAddress,
     staleTime: 60_000,
   });
 
   /** When false, journal rows live only in this server process (no Postgres / Mongo persistence). */
   const journalPersisted = journalConfigQuery.data?.persistedToVault !== false;
 
-  const statsQuery = useQuery({
-    queryKey: ["trade-journal-stats", walletAddress],
+  const entriesQuery = useQuery({
+    queryKey: ["trade-journal-entries", liveWallet ?? "guest"],
     queryFn: async () => {
-      try {
-        return await fetchJson<TradeJournalStats>(
-          `/api/trade-journal/stats/${encodeURIComponent(walletAddress!)}`,
-          { headers },
+      const load = async (owner: string) =>
+        fetchJson<TradeJournalEntry[]>(
+          `/api/trade-journal/entries/${encodeURIComponent(owner)}?limit=50000`,
+          { headers: { "x-wallet-address": owner } },
         );
-      } catch (e) {
-        console.warn("[JournalView] stats", e);
-        throw e;
+      const demoRows = await load(GUEST_JOURNAL_WALLET);
+      const liveRows = liveWallet && liveWallet !== GUEST_JOURNAL_WALLET ? await load(liveWallet) : [];
+      const seen = new Set<string>();
+      const merged: TradeJournalEntry[] = [];
+      for (const row of [...demoRows, ...liveRows]) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        merged.push(row);
       }
+      merged.sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt));
+      return merged;
     },
-    enabled: !!walletAddress,
-    staleTime: 15_000,
+    staleTime: 8_000,
   });
 
-  const entriesQuery = useQuery({
-    queryKey: ["trade-journal-entries", walletAddress],
-    queryFn: async () => {
-      try {
-        return await fetchJson<TradeJournalEntry[]>(
-          `/api/trade-journal/entries/${encodeURIComponent(walletAddress!)}?limit=50000`,
-          { headers },
-        );
-      } catch (e) {
-        console.warn("[JournalView] entries", e);
-        throw e;
-      }
-    },
-    enabled: !!walletAddress,
-    staleTime: 15_000,
-  });
+  useEffect(() => {
+    const onChange = () => {
+      void queryClient.invalidateQueries({ queryKey: ["trade-journal-entries"] });
+    };
+    window.addEventListener(JOURNAL_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(JOURNAL_CHANGED_EVENT, onChange);
+  }, [queryClient]);
 
   const patchNotes = useMutation({
-    mutationFn: async ({ id, notes }: { id: string; notes: string }) => {
-      if (!walletAddress) throw new Error("Wallet required");
+    mutationFn: async ({ id, notes, owner }: { id: string; notes: string; owner: string }) => {
       return fetchJson<TradeJournalEntry>(`/api/trade-journal/entries/${encodeURIComponent(id)}/notes`, {
         method: "PATCH",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: { "x-wallet-address": owner, "Content-Type": "application/json" },
         body: JSON.stringify({ notes }),
       });
     },
@@ -131,8 +158,7 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
         delete next[vars.id];
         return next;
       });
-      void queryClient.invalidateQueries({ queryKey: ["trade-journal-entries", walletAddress] });
-      void queryClient.invalidateQueries({ queryKey: ["trade-journal-stats", walletAddress] });
+      void queryClient.invalidateQueries({ queryKey: ["trade-journal-entries"] });
     },
     onError: (e: Error) => {
       toast({ title: "Could not save notes", description: e.message, variant: "destructive" });
@@ -140,30 +166,21 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
   });
 
   const flushNotes = useCallback(
-    (id: string, serverNotes: string) => {
+    (id: string, serverNotes: string, owner: string) => {
       const current = draftNotes[id] !== undefined ? draftNotes[id]! : serverNotes;
       if (current === serverNotes) return;
-      patchNotes.mutate({ id, notes: current });
+      patchNotes.mutate({ id, notes: current, owner });
     },
     [draftNotes, patchNotes],
   );
 
-  if (!isConnected || !walletAddress) {
-    return (
-      <Card className={cn(variant === "embedded" && "border-border/60")}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <NotebookPen className="h-5 w-5" />
-            Trade Journal
-          </CardTitle>
-          <CardDescription>Connect your wallet to log and review executions.</CardDescription>
-        </CardHeader>
-      </Card>
-    );
-  }
-
-  const stats = statsQuery.data;
   const entries = entriesQuery.data ?? [];
+  const stats = statsFromEntries(
+    entries,
+    journalConfigQuery.data?.storageBackend === "mongodb" || journalConfigQuery.data?.storageBackend === "postgres"
+      ? journalConfigQuery.data.storageBackend
+      : "memory",
+  );
   const winRate =
     stats?.winRatePercent != null && Number.isFinite(stats.winRatePercent)
       ? `${stats.winRatePercent.toFixed(1)}%`
@@ -187,8 +204,8 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
             </div>
             <h1 className="text-2xl md:text-3xl font-bold font-display tracking-tight">Trade Journal</h1>
             <p className="text-muted-foreground text-sm mt-1 max-w-xl">
-              Executions are logged automatically when you place trades. Close positions from the platform to
-              update win rate and P/L. Notes are saved per row.
+              Demo and live fills are logged when you take a trade. Closing a position updates P/L and win rate.
+              Notes are saved per row.
             </p>
           </div>
           {variant === "embedded" && (
@@ -208,15 +225,11 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
           </Alert>
         )}
 
-        {(statsQuery.isError || entriesQuery.isError) && (
+        {entriesQuery.isError && (
           <Alert variant="destructive">
             <AlertTitle>Journal data unavailable</AlertTitle>
             <AlertDescription className="text-sm">
-              {statsQuery.isError && statsQuery.error instanceof Error
-                ? statsQuery.error.message
-                : entriesQuery.isError && entriesQuery.error instanceof Error
-                  ? entriesQuery.error.message
-                  : "Try again in a moment."}
+              {entriesQuery.error instanceof Error ? entriesQuery.error.message : "Try again in a moment."}
             </AlertDescription>
           </Alert>
         )}
@@ -285,7 +298,7 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
               <StatePanel
                 icon={<NotebookPen className="h-6 w-6" />}
                 title="Your journal is ready"
-                description="No journal rows yet. Execute a trade on the Trading tab and your first entry will appear here."
+                description="No journal rows yet. Open a demo or live trade and it will appear here."
                 className="border-none bg-transparent shadow-none"
                 contentClassName="min-h-[220px] px-0"
               />
@@ -296,6 +309,7 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
                     <TableRow>
                       <TableHead className="whitespace-nowrap">Time</TableHead>
                       <TableHead>Pair</TableHead>
+                      <TableHead>Desk</TableHead>
                       <TableHead>Side</TableHead>
                       <TableHead className="text-right">Entry</TableHead>
                       <TableHead className="text-right">Size</TableHead>
@@ -321,6 +335,11 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
                             {fmtTime(row.openedAt)}
                           </TableCell>
                           <TableCell className="font-mono text-xs align-top">{row.pair}</TableCell>
+                          <TableCell className="align-top">
+                            <Badge variant="outline" className="text-[10px]">
+                              {isDemoJournalRow(row) ? "Demo" : "Live"}
+                            </Badge>
+                          </TableCell>
                           <TableCell className="align-top">
                             <Badge variant={row.side === "long" ? "default" : "destructive"} className="text-[10px]">
                               {row.side === "long" ? "Long" : "Short"}
@@ -365,7 +384,7 @@ export function JournalView({ variant = "page" }: JournalViewProps) {
                               value={draft}
                               placeholder="Why you took the trade (e.g. 1m Bull Flag break)"
                               onChange={(e) => setDraftNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
-                              onBlur={() => flushNotes(row.id, row.notes ?? "")}
+                              onBlur={() => flushNotes(row.id, row.notes ?? "", row.walletAddress)}
                               disabled={patchNotes.isPending}
                             />
                           </TableCell>

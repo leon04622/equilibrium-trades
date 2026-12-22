@@ -1795,6 +1795,7 @@ export async function registerRoutes(
         takeProfit: parsed.data.takeProfit ?? null,
         leverage: parsed.data.leverage,
         patternStatusAtEntry: parsed.data.patternStatusAtEntry ?? null,
+        notes: parsed.data.notes ?? "",
         openedAt,
       });
       res.json(saved);

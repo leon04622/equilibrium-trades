@@ -34,7 +34,7 @@ import {
 } from "@/lib/hyperliquid-client";
 import { useToast } from "@/hooks/use-toast";
 import { useTradeHandshake } from "@/components/trade-handshake-context";
-import { saveTradeToJournal } from "@/lib/TradeExecution";
+import { saveTradeToJournal, syncDemoJournal } from "@/lib/trade-journal-client";
 import { calcTpslPnlUsd, describeTpslPnlUsd } from "@/lib/tpsl-pnl";
 import { tradableCollateralUsd } from "@/lib/hl-unified-funding";
 import { sizeFromTradablePercent } from "@/lib/order-size";
@@ -156,11 +156,17 @@ export function OrderEntry({
     if (!demoOn || !(currentPrice > 0)) return;
     const before = loadDemoAccount();
     const next = applyDemoStops(before, { [coin]: currentPrice });
-    if (next.positions.length !== before.positions.length) {
+    if (next.positions.length !== before.positions.length || next.closed.length !== before.closed.length) {
       saveDemoAccount(next);
       setDemoAccount(next);
+      void syncDemoJournal({
+        before,
+        after: next,
+        pairLabel: pairLabel?.trim() || `${coin}/USDT`,
+        patternStatusAtEntry: aiPatternStatus ?? null,
+      });
     }
-  }, [demoOn, currentPrice, coin]);
+  }, [demoOn, currentPrice, coin, pairLabel, aiPatternStatus]);
 
   useEffect(() => {
     getCoinSzDecimals(coin).then(setSzDecimals);
@@ -359,6 +365,7 @@ export function OrderEntry({
     setIsSubmitting(true);
     try {
       if (demoOn) {
+        const beforeDemo = loadDemoAccount();
         const placed = placeDemoTrade({
           coin,
           side: isBuy ? "long" : "short",
@@ -391,25 +398,12 @@ export function OrderEntry({
           }. Edit TP/SL in Positions, or drag the chart lines.`,
         });
         setPending(null);
-        if (walletAddr) {
-          try {
-            void saveTradeToJournal(walletAddr, {
-              walletAddress: walletAddr,
-              pair: pairLabel?.trim() || `${coin}/USDT`,
-              coin,
-              side: isBuy ? "long" : "short",
-              entryPrice: fillPrice,
-              size: qty,
-              stopLoss: slUse ?? null,
-              takeProfit: tpUse ?? null,
-              leverage: isSpot ? 1 : leverage,
-              patternStatusAtEntry: aiPatternStatus ?? null,
-              openedAt: new Date().toISOString(),
-            });
-          } catch (journalErr) {
-            console.warn("[trade journal]", journalErr);
-          }
-        }
+        void syncDemoJournal({
+          before: beforeDemo,
+          after: placed.account,
+          pairLabel: pairLabel?.trim() || `${coin}/USDT`,
+          patternStatusAtEntry: aiPatternStatus ?? null,
+        });
         setSize("");
         setSizePct(0);
         setLimitPrice("");
@@ -501,23 +495,20 @@ export function OrderEntry({
       }
 
       if (walletAddr) {
-        try {
-          void saveTradeToJournal(walletAddr, {
-            walletAddress: walletAddr,
-            pair: pairLabel?.trim() || `${coin}/USDT`,
-            coin,
-            side: isBuy ? "long" : "short",
-            entryPrice: filledAt,
-            size: qty,
-            stopLoss: slUse ?? null,
-            takeProfit: tpUse ?? null,
-            leverage,
-            patternStatusAtEntry: aiPatternStatus ?? null,
-            openedAt: new Date().toISOString(),
-          });
-        } catch (journalErr) {
-          console.warn("[trade journal]", journalErr);
-        }
+        void saveTradeToJournal(walletAddr, {
+          walletAddress: walletAddr,
+          pair: pairLabel?.trim() || `${coin}/USDT`,
+          coin,
+          side: isBuy ? "long" : "short",
+          entryPrice: filledAt,
+          size: qty,
+          stopLoss: slUse ?? null,
+          takeProfit: tpUse ?? null,
+          leverage,
+          patternStatusAtEntry: aiPatternStatus ?? null,
+          notes: "Live",
+          openedAt: new Date().toISOString(),
+        });
       }
 
       setSize("");
