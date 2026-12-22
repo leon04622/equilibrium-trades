@@ -180,10 +180,7 @@ export function PatternAiOutline({
 
     const w = chart.timeScale().width();
     const labelX = Math.min(w, (paneRef.current?.clientWidth || w) - orderGutter) - 8;
-    const rawLevels = skipLevels
-      ? []
-      : (sketch.levels ?? []).filter((lvl) => tone !== "trade" || lvl.role === "tp" || lvl.role === "sl");
-    const levels = rawLevels.flatMap((lvl) => {
+    const levels = (skipLevels ? [] : sketch.levels ?? []).flatMap((lvl) => {
       const y = series.priceToCoordinate(lvl.price);
       return y == null || !Number.isFinite(y) ? [] : [{ lvl, y }];
     }).sort((a, b) => a.y - b.y);

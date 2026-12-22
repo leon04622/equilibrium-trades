@@ -311,7 +311,6 @@ function listSignalsForChart(
 function ChartPatternOutlines({
   lockedPins,
   outlineSignals,
-  activeSignalId,
   displayCandles,
   mainChartRef,
   candleSeriesRef,
@@ -322,7 +321,6 @@ function ChartPatternOutlines({
 }: {
   lockedPins: LockedEntryPattern[];
   outlineSignals: EducationalPatternSignal[];
-  activeSignalId?: string;
   displayCandles: { t: number; h: number | string; l: number | string; c?: number | string }[];
   mainChartRef: RefObject<IChartApi | null>;
   candleSeriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
@@ -362,8 +360,7 @@ function ChartPatternOutlines({
           paneRef={mainContainerRef}
           layoutTick={chartLayoutTick}
           chartReadyTick={chartVersion}
-          dimmed={s.id !== activeSignalId}
-          hideLevels
+          dimmed={false}
           orderGutter={orderGutter}
         />
       ))}
@@ -1462,7 +1459,7 @@ function PatternChartComponent({
       chartPosition.entryPrice, chartPosition.markPrice, chartPosition.side === "long",
       (nativeTpslOverride.tp ?? tpPrice) != null, (nativeTpslOverride.sl ?? slPrice) != null,
     );
-    const selectedSketch = outlineSignals.find((s) => s.id === activeSignal?.id)?.sketch;
+    const selectedSketch = outlineSignals[0]?.sketch;
     const extras = [
       chartPosition?.entryPrice,
       chartPosition?.liquidationPrice,
@@ -1472,7 +1469,10 @@ function PatternChartComponent({
       slPrice,
       nativeTpslOverride.tp,
       nativeTpslOverride.sl,
+      ...(selectedSketch?.levels ?? []).map((l) => l.price),
       ...(selectedSketch?.lines ?? []).flatMap((ln) => [ln.a.price, ln.b.price]),
+      ...(lockedPins[0]?.sketch.levels ?? []).map((l) => l.price),
+      ...(lockedPins[0]?.sketch.lines ?? []).flatMap((ln) => [ln.a.price, ln.b.price]),
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
     series.applyOptions({
       autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
@@ -1494,7 +1494,7 @@ function PatternChartComponent({
     // Autoscaling can move a draggable hit band without a time-range event.
     const frame = requestAnimationFrame(() => setChartLayoutTick((tick) => tick + 1));
     return () => cancelAnimationFrame(frame);
-  }, [coin, chartPosition, overlayOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id]);
+  }, [coin, chartPosition, overlayOrders, nativeTpslOverride, chartVersion, outlineSignals, activeSignal?.id, lockedPins]);
 
   const onTpslPendingCommit = useCallback((kind: "tp" | "sl", price: number) => {
     setNativeTpslOverride((o) => ({ ...o, [kind]: price }));
@@ -1565,7 +1565,6 @@ function PatternChartComponent({
                 <ChartPatternOutlines
                   lockedPins={lockedPins}
                   outlineSignals={outlineSignals}
-                  activeSignalId={activeSignal?.id}
                   displayCandles={displayCandles}
                   mainChartRef={mainChartRef}
                   candleSeriesRef={candleSeriesRef}
@@ -1641,7 +1640,6 @@ function PatternChartComponent({
             <ChartPatternOutlines
               lockedPins={lockedPins}
               outlineSignals={outlineSignals}
-              activeSignalId={activeSignal?.id}
               displayCandles={displayCandles}
               mainChartRef={mainChartRef}
               candleSeriesRef={candleSeriesRef}

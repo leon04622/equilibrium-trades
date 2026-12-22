@@ -88,7 +88,7 @@ describe("educational levels", () => {
     expect(svg).toContain('data-role="target"');
     expect(svg).toContain("TP 106");
     expect(svg).toContain("SL 98");
-    expect(svg).not.toContain("data-level-label=\"entry\"");
+    expect(svg).toContain("Entry 102");
   });
 
   it("hides forming Entry/TP/SL rails when a live position already owns those lines", () => {
