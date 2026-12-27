@@ -34,6 +34,13 @@ import { EntryPatternPinBar } from "@/components/entry-pattern-pin-bar";
 import { useEntryPatternPins } from "@/components/entry-pattern-pins-context";
 import { liveSketchIsPinned, type LockedEntryPattern } from "@/lib/entry-pattern-pins";
 import { pickFeaturedChartSignals, formatPatternPrice, patternTrendContext, type PatternSketch } from "@shared/pattern-sketch";
+import {
+  applyLiveCryptoLifer,
+  liveCryptoLiferReason,
+  overlayHeadline,
+  overlayStatusPresentation,
+  selectBestSignal,
+} from "@shared/pattern-signal-rank";
 import { chartMarketSymbol, cn, sameMarketCoin } from "@/lib/utils";
 import { ApexSovereign, ORDER_TAG_WIDTH } from "@/components/apex-sovereign";
 import { ghostTpslPrices, selectTpSlOrders } from "@/lib/chart-tpsl-from-orders";
@@ -278,16 +285,6 @@ function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number 
   };
 }
 
-function getPatternStatusPresentation(status: EducationalPatternSignal["patternStatus"]): {
-  label: string;
-  className: string;
-} {
-  if (status === "forming" || status === "breakout_watch") {
-    return { label: "Awaiting close", className: "bg-amber-800 text-white" };
-  }
-  return { label: "Developed", className: "bg-blue-500/80 text-white" };
-}
-
 function patternScanAuthHeaders(wallet: string | null | undefined): HeadersInit {
   if (!wallet?.trim()) return {};
   const w = wallet.trim();
@@ -298,15 +295,23 @@ function listSignalsForChart(
   signals: EducationalPatternSignal[] | undefined,
   coin: string,
   interval: string,
+  livePrice?: number | null,
+  sma21?: number | null,
+  sma200?: number | null,
 ): EducationalPatternSignal[] {
   if (!signals?.length) return [];
   const intervalKey = interval.trim();
-  return pickFeaturedChartSignals(
+  const matches = applyLiveCryptoLifer(
     signals.filter(
       (signal) =>
         sameMarketCoin(signal.coin, coin) && signal.timeframe === intervalKey,
     ),
+    livePrice,
+    sma21,
+    sma200,
   );
+  const picked = selectBestSignal(matches, coin, intervalKey);
+  return picked ? [picked] : pickFeaturedChartSignals(matches);
 }
 
 function ChartPatternOutlines({
@@ -361,7 +366,8 @@ function ChartPatternOutlines({
           paneRef={mainContainerRef}
           layoutTick={chartLayoutTick}
           chartReadyTick={chartVersion}
-          dimmed={false}
+          dimmed={Boolean(s.counterTrend)}
+          hideLevels={Boolean(s.counterTrend)}
           orderGutter={orderGutter}
         />
       ))}
@@ -747,9 +753,23 @@ function PatternChartComponent({
     };
   }, [usdtStrategyLive, usdtCandles, parsePrice]);
 
+  const liveUsdtPrice = useMemo(() => {
+    const last = displayCandles.at(-1)?.c;
+    const fromBar = last == null ? NaN : parsePrice(last);
+    if (Number.isFinite(fromBar) && fromBar > 0) return fromBar;
+    return currentPrice > 0 ? currentPrice : null;
+  }, [displayCandles, parsePrice, currentPrice]);
+
   const tfPatternSignals = useMemo(
-    () => listSignalsForChart(signals, coin, interval),
-    [signals, coin, interval],
+    () => listSignalsForChart(
+      signals,
+      coin,
+      interval,
+      liveUsdtPrice,
+      smaStatus?.sma21,
+      smaStatus?.sma200,
+    ),
+    [signals, coin, interval, liveUsdtPrice, smaStatus?.sma21, smaStatus?.sma200],
   );
 
   // Only an explicit selection should override the trend-first default after a refresh.
@@ -778,6 +798,7 @@ function PatternChartComponent({
     const first = lastPatternAlertIdRef.current == null;
     lastPatternAlertIdRef.current = activeSignal.id;
     if (first) return;
+    if (activeSignal.counterTrend || activeSignal.tradeable === false) return;
     const levels = activeSignal.sketch?.levels ?? [];
     const tp = levels.find((l) => l.role === "tp")?.price;
     const sl = levels.find((l) => l.role === "sl")?.price;
@@ -814,9 +835,16 @@ function PatternChartComponent({
     });
   }, [tpslDragging, drawingEnabled, chartVersion]);
 
-  const activeSignalStatus = activeSignal ? getPatternStatusPresentation(activeSignal.patternStatus) : null;
+  const activeSignalStatus = activeSignal
+    ? overlayStatusPresentation(activeSignal.patternStatus, Boolean(activeSignal.tradeable) && !activeSignal.counterTrend)
+    : null;
   const liveSmmaReason = smaStatus && usdtStrategyLive
-    ? patternTrendContext(smaStatus.sma21, smaStatus.sma200, displayCandles).label
+    ? liveCryptoLiferReason(
+        liveUsdtPrice,
+        smaStatus.sma21,
+        smaStatus.sma200,
+        patternTrendContext(smaStatus.sma21, smaStatus.sma200, displayCandles).label,
+      )
     : activeSignal?.maFilterReason;
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
@@ -1799,8 +1827,8 @@ function PatternChartComponent({
                 : activeSignal.bias === "bearish"
                 ? <TrendingDown className="h-3.5 w-3.5 text-red-400 shrink-0" />
                 : <AlertCircle className="h-3.5 w-3.5 text-yellow-400 shrink-0" />}
-              <span className={`text-[11px] font-bold ${activeSignal.bias === "bullish" ? "text-green-300" : activeSignal.bias === "bearish" ? "text-red-300" : "text-yellow-300"}`}>
-                {activeSignal.bias === "bullish" ? "Bullish Pattern" : activeSignal.bias === "bearish" ? "Bearish Pattern" : "Neutral Pattern"}
+              <span className={`text-[11px] font-bold ${activeSignal.counterTrend ? "text-orange-300" : activeSignal.bias === "bullish" ? "text-green-300" : activeSignal.bias === "bearish" ? "text-red-300" : "text-yellow-300"}`}>
+                {overlayHeadline(activeSignal)}
               </span>
               <Badge className={`ml-auto text-[8px] px-1 shrink-0 ${activeSignalStatus?.className ?? "bg-emerald-800"}`}>
                 {activeSignalStatus?.label ?? "DEVELOPED"}

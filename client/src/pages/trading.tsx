@@ -286,9 +286,13 @@ export default function Trading({ visible = true }: TradingProps) {
             patternName: string;
             bias: "bullish" | "bearish" | "neutral";
             sketch: PatternSketch;
+            counterTrend?: boolean;
           }
         | undefined;
       if (!featured?.sketch) return;
+      if (featured.counterTrend) return;
+      if (isLong && featured.bias === "bearish") return;
+      if (!isLong && featured.bias === "bullish") return;
       const pinned = pinOnFill({
         coin,
         timeframe: chartInterval,

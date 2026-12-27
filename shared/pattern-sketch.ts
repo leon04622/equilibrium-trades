@@ -67,6 +67,13 @@ type RankedPattern = {
   bias: "bullish" | "bearish" | "neutral";
   patternStatus: "forming" | "developed" | "breakout_watch";
   patternName: string;
+  coin?: string;
+  timeframe?: string;
+  tradeable?: boolean;
+  counterTrend?: boolean;
+  volumeConfirmed?: boolean;
+  detectedAt?: string | Date;
+  apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
 };
 
 /** Rank, never veto. The scanner and chart must agree even when a neutral
@@ -83,8 +90,13 @@ export function comparePatternPriority(a: RankedPattern, b: RankedPattern): numb
     || family(b.patternName) - family(a.patternName) || a.patternName.localeCompare(b.patternName);
 }
 
-/** Chart overlay: one pattern for this coin × timeframe. Never stack a second sketch. */
+/** Chart overlay: one pattern for this coin × timeframe. Never stack a second sketch.
+ * Counter-trend geometry (rising wedge into a 21/200 pump) is not featured. */
 export function pickFeaturedChartSignals<T extends RankedPattern>(signals: T[]): T[] {
   if (!signals.length) return [];
-  return [...signals].sort(comparePatternPriority).slice(0, 1);
+  const aligned = signals.filter((s) => !s.counterTrend);
+  if (aligned.length === 0) return [];
+  const tradeable = aligned.filter((s) => s.tradeable);
+  const pool = tradeable.length > 0 ? tradeable : aligned;
+  return [...pool].sort(comparePatternPriority).slice(0, 1);
 }
