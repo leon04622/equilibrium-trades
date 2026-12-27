@@ -809,8 +809,7 @@ export async function analyzeCoinForSignals(
     const trend = currentSMA.sma21 > currentSMA.sma200 ? "bullish"
       : currentSMA.sma21 < currentSMA.sma200 ? "bearish" : null;
     const bestPattern =
-      patterns.find((p) => getPatternStructuralBias(p) === trend) ??
-      patterns.find((p) => getPatternStructuralBias(p) !== "neutral") ?? null;
+      (trend ? patterns.find((p) => getPatternStructuralBias(p) === trend) : undefined) ?? null;
 
     if (bestPattern) {
       const structuralBias = getPatternStructuralBias(bestPattern);

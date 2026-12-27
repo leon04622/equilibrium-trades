@@ -47,7 +47,7 @@ export function explainDetectedPattern(input: PatternExplanationInput): PatternE
     : "Volume did not confirm a clean pause, so this can be noise rather than a coiled continuation.";
 
   const trendBit = input.counterTrend
-    ? "This structure leans against the 21/200 SMA trend, so it is a counter-trend idea and fails more often."
+    ? "This structure leans against the 21/200 SMA trend, so it is not a Crypto Lifer trade — a rising wedge into a pump is not a short."
     : input.marketBiasLabel
       ? `Trend context: ${input.marketBiasLabel}`
       : "Trend is read from the 21 and 200 SMAs on USDT candles.";

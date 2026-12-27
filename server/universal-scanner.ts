@@ -27,6 +27,7 @@ import {
   getPatternStructuralBias,
   type DetectedPattern,
 } from "./sma-detection";
+import { cryptoLiferAllowsPattern, describeCryptoLiferContext } from "@shared/crypto-lifer";
 import { getBinancePriceTick, getBinanceUsdtCandleFeed, type UsdtCandleFeed } from "./binance-usdt-candles";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates, patternStructureKey, persistPatternRows } from "./MultiPatternEngine";
@@ -181,7 +182,9 @@ function buildDynamicEducation(
     : up ? "below the last support touch" : "above the last resistance touch";
   const risk = Math.abs(pattern.entryPrice - pattern.stopLoss);
   const reward = Math.abs(pattern.takeProfit - pattern.entryPrice);
-  const educationalNote = (counterTrend ? "Against the 21/200 trend. " : "") +
+  const educationalNote = (counterTrend
+    ? "Against the 21/200 trend — not a Crypto Lifer short/long. Geometry only. "
+    : "") +
     `Use a stop: ${stop} sits one tick ${anchor}. ${target} projects one ${flag ? "pole" : "pattern"} height from the break. ` +
     `Reward:risk ${(reward / risk).toFixed(2)}:1 before costs.`;
   const whatToWatch = patternStatus === "developed"
@@ -202,9 +205,16 @@ function buildEducationalSignalFromCandidate(
 ): EducationalPatternSignal {
   const best = row;
   const structural = getPatternStructuralBias(best.p);
+  const price = currentSMA.price;
+  const { sma21: s21, sma200: s200 } = currentSMA;
+  const lifer = s200 != null
+    ? describeCryptoLiferContext(price, s21, s200)
+    : null;
+  const liferAllows = lifer ? cryptoLiferAllowsPattern(structural, lifer) : structural === marketBias;
   const counterTrend =
     (marketBias === "bullish" && structural === "bearish") ||
-    (marketBias === "bearish" && structural === "bullish");
+    (marketBias === "bearish" && structural === "bullish") ||
+    (structural !== "neutral" && !liferAllows);
 
   const patternStatus: EducationalPatternSignal["patternStatus"] =
     best.p.status === "breakout_confirmed"
@@ -224,13 +234,11 @@ function buildEducationalSignalFromCandidate(
   const bias: EducationalPatternSignal["bias"] =
     structural === "bullish" ? "bullish" : structural === "bearish" ? "bearish" : "neutral";
 
-  const price = currentSMA.price;
-  const { sma21: s21, sma200: s200 } = currentSMA;
-  const tradeable = patternStatus === "developed" && structural === marketBias;
-  const maFilterReason = marketBiasLabel;
+  const tradeable = patternStatus === "developed" && liferAllows;
+  const maFilterReason = lifer ? `${marketBiasLabel} ${lifer.reason}` : marketBiasLabel;
 
   const smaRelationship = `${marketBiasLabel} Pattern: ${best.p.displayName}.`;
-  const alignedCoil = tight && structural === marketBias && /flag|wedge|triangle/.test(best.p.name);
+  const alignedCoil = tight && liferAllows && /flag|wedge|triangle/.test(best.p.name);
   const apexTier = alignedCoil && tradeable ? "high_probability_trend_aligned"
     : apexResult.pattern ? "standard" : "no_pattern_apex";
 

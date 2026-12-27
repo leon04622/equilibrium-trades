@@ -26,7 +26,7 @@ describe("explainDetectedPattern", () => {
       timeframe: "1h",
       counterTrend: true,
     });
-    expect(e.whyDetected.toLowerCase()).toContain("counter-trend");
+    expect(e.whyDetected.toLowerCase()).toContain("crypto lifer");
     expect(e.risks.toLowerCase()).toContain("counter-trend");
   });
 });

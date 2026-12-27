@@ -137,6 +137,11 @@ const PatternCard = memo(function PatternCard({ signal }: { signal: PatternSigna
           >
             {signal.patternName}
           </span>
+          {signal.counterTrend ? (
+            <Badge variant="outline" className="text-[10px] border-orange-500/50 text-orange-300">
+              Not a Crypto Lifer trade
+            </Badge>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-3 gap-2 md:gap-3 pt-1 border-t">
